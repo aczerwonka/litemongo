@@ -1,6 +1,8 @@
 # LiteMongo
 
-**A fast, free MongoDB client that runs in your browser. Built for developers who browse production data through jump hosts.**
+**Your MongoDB data is relational anyway. Browse it like it is.**
+
+LiteMongo is a fast, free MongoDB client that runs in your browser. It's built for teams whose collections reference each other: policies → claims → claim items, customers → orders → invoices. It's also built for teams who reach production through a jump host.
 
 An open-source alternative to Studio 3T and MongoDB Compass: one stateless container, no per-seat licence, no credentials stored on the server.
 
@@ -13,6 +15,22 @@ An open-source alternative to Studio 3T and MongoDB Compass: one stateless conta
 ![LiteMongo quick start: connect, filter, link claims to policies, unfold the nested table](docs/images/quickstart.gif)
 
 *Connect → filter → link `claims2` to `policies2` → unfold each policy with its claims in the nested table. That takes about 30 seconds.*
+
+## Sound familiar?
+
+Plenty of MongoDB databases are relational in practice. They were migrated from SQL, or they grew faster than anyone planned. Collections point at each other through fields like `policyId` or `customerId`, and looking at one business case means:
+
+- writing a `$lookup` pipeline just to **look** at the data,
+- copying an ID from one Compass tab and pasting it into a filter in the next, three levels deep,
+- rebuilding a customer's case on your machine by copying 15 documents from 4 collections by hand, then fixing every `_id` and foreign key so nothing collides.
+
+LiteMongo is built for exactly that:
+
+- **🔗 Link collections in one click.** Click `+ claims2 on policyId`, and suggestions come from your schema and field names. LiteMongo runs **one batched `$in` query per level** (up to 3 levels) instead of a heavy `$lookup`, so it stays fast and safe on production.
+- **🪆 Nested table.** Each policy unfolds in place into its claims, and each claim into its items. Readable `code` badges such as `[POL2-2025-00001]` and `[TRIP_CANCELLED]` show what you're looking at without opening JSON.
+- **📋 Copy a whole case between environments.** Copy the master and all linked documents as Extended JSON, then paste them into your local database with **automatic ID remapping**. New `ObjectId`s and UUIDs keep their BSON types, and foreign keys are rewritten to match. Domain codes like `coverType` stay untouched. A dry-run shows what will change before anything is inserted.
+- **🔒 Safe on production.** Connection strings live only in your browser. PROD connections are read-only, **enforced by the server**, so nobody writes to prod by accident.
+- **🤖 Your relations, explained to AI.** The built-in MCP server gives Claude, Cursor and other assistants your documented schema and links, so they write correct queries for your data.
 
 ## Quick start
 
