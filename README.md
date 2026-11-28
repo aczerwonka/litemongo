@@ -58,8 +58,6 @@ The 📖 **[illustrated tutorial](docs/tutorial/README.md)** walks through every
 
 LiteMongo is a lightweight, web-based MongoDB client (an alternative to Compass / Studio 3T). A single Node.js process serves the API (`/api`), the MCP server (`/mcp`) and the compiled React frontend (PWA) on one port.
 
-> Polish version: [docs/DOKUMENTACJA.md](docs/DOKUMENTACJA.md)
->
 > **Illustrated tutorial** (queries, links, nested table, columns, saved views, fetch recipes, installing the desktop app): see [docs/tutorial/README.md](docs/tutorial/README.md).
 
 **Important:** the server is stateless. Connection strings and passwords live only in the browser (localStorage) and are sent with each request in the `X-Mongo-URI` header. The server never writes anything to disk.
