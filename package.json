@@ -1,6 +1,7 @@
 {
   "name": "litemongo",
   "version": "0.1.5",
+  "license": "Apache-2.0",
   "private": true,
   "description": "Lightweight, stateless MongoDB dev & jump-host client",
   "workspaces": [

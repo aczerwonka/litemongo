@@ -1,4 +1,60 @@
-# LiteMongo — user documentation
+# LiteMongo
+
+**A fast, free MongoDB client that runs in your browser. Built for developers who browse production data through jump hosts.**
+
+An open-source alternative to Studio 3T and MongoDB Compass: one stateless container, no per-seat licence, no credentials stored on the server.
+
+[![Latest release](https://img.shields.io/github/v/release/aczerwonka/litemongo)](https://github.com/aczerwonka/litemongo/releases/latest)
+![MongoDB 8 / 9](https://img.shields.io/badge/MongoDB-8%20%7C%209-47A248?logo=mongodb&logoColor=white)
+![Docker amd64 / arm64](https://img.shields.io/badge/docker-amd64%20%7C%20arm64-2496ED?logo=docker&logoColor=white)
+![MCP server](https://img.shields.io/badge/MCP-built--in-8A2BE2)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+
+![LiteMongo quick start: connect, filter, link claims to policies, unfold the nested table](docs/images/quickstart.gif)
+
+*Connect → filter → link `claims2` to `policies2` → unfold each policy with its claims in the nested table. That takes about 30 seconds.*
+
+## Quick start
+
+**Desktop app.** Download it for macOS, Windows or Linux from [Releases](https://github.com/aczerwonka/litemongo/releases/latest).
+
+**Docker (on a jump host or locally):**
+
+```bash
+docker build -t litemongo https://github.com/aczerwonka/litemongo.git
+docker run -d -p 3001:3001 --read-only -e FORCE_READ_ONLY=true litemongo
+```
+
+Open <http://localhost:3001>, click **+** next to *Connections* and paste your connection string.
+
+**Try it with sample data:**
+
+```bash
+git clone https://github.com/aczerwonka/litemongo.git && cd litemongo
+docker compose up -d     # MongoDB 8 with an insurance sample dataset
+npm install && npm run dev   # http://localhost:5173 (comes with a "Local Docker Dev" connection)
+```
+
+## Why LiteMongo?
+
+| | LiteMongo | Compass | Studio 3T |
+|---|:---:|:---:|:---:|
+| Price | **Free, open source** | Free | Paid per seat |
+| Runs as a web UI on a jump host (single container) | ✅ | — | — |
+| Server stores no credentials; profiles stay in your browser | ✅ | n/a | n/a |
+| Read-only lock **enforced by the server** (PROD can't be unlocked) | ✅ | — | — |
+| Linked collections without `$lookup` (batched `$in`, up to 3 levels) | ✅ | — | — |
+| Linked collections unfold in a nested table, with readable `code` badges | ✅ | — | — |
+| Copy a graph of documents between environments with **ID + foreign key remapping** | ✅ | — | — |
+| Multi-step fetch recipes (Dossier / Board / Trace) | ✅ | — | — |
+| mongosh-style scripts, run in your browser | ✅ | ✅ | ✅ |
+| Built-in **MCP server** that gives AI assistants your schema and relations | ✅ | — | — |
+
+The 📖 **[illustrated tutorial](docs/tutorial/README.md)** walks through every feature.
+
+---
+
+## Documentation
 
 LiteMongo is a lightweight, web-based MongoDB client (an alternative to Compass / Studio 3T). A single Node.js process serves the API (`/api`), the MCP server (`/mcp`) and the compiled React frontend (PWA) on one port.
 
@@ -328,3 +384,9 @@ npm test             # server tests (node:test)
 | Write blocked (403) | The connection is marked read-only, the tier is PROD/CLIENT, or `FORCE_READ_ONLY=true` is set |
 | Old UI version after a deployment | The service worker updates on the next load — refresh twice |
 | Server health | `curl http://localhost:3001/api/health` |
+
+---
+
+## License
+
+LiteMongo is licensed under the [Apache License 2.0](LICENSE).
