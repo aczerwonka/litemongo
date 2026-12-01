@@ -162,6 +162,81 @@ export function inferFields(docs: unknown[]): InferResult {
   return { fields, coverage };
 }
 
+/** Field names that usually hold codes / enums: their values are always offered. */
+const CODE_NAME = /(code|type|status|state|kind|category|class|group|level|role|currency|country|lang|unit|channel|source|mode|flag)s?$/i;
+const NOT_A_CODE = /^(?:[0-9a-f]{24}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d{4}-\d{2}-\d{2}T.*)$/i;
+const MAX_VALUES = 60;
+const CODE_VALUE = /^[A-Z0-9][A-Z0-9_.\-/]*$/;
+const ID_NAME = /(id|ids|by|number|no|ref)$/i;
+/** Never documented as allowed values: addresses, contacts, generic attribute payloads. */
+const NOT_ENUM_NAME = /^(postalcode|zipcode|zip|phone|email|iban|value|values)$/i;
+
+/**
+ * Code-like string values seen in sample documents, per MongoDB dotted path
+ * (arrays walked through: `covers.loadings.code`), most frequent first.
+ * A path qualifies when its name looks like a code (`code`, `status`, `type`, …)
+ * or its values repeat (low cardinality); ids, dates and long free text are skipped.
+ */
+export function sampleValues(docs: unknown[], opts: { strict?: boolean } = {}): Record<string, string[]> {
+  const stats = new Map<string, { total: number; counts: Map<string, number> }>();
+  const record = (path: string, value: string) => {
+    let entry = stats.get(path);
+    if (!entry) stats.set(path, (entry = { total: 0, counts: new Map() }));
+    entry.total += 1;
+    entry.counts.set(value, (entry.counts.get(value) ?? 0) + 1);
+  };
+  const walk = (value: unknown, path: string) => {
+    if (Array.isArray(value)) {
+      for (const item of value) walk(item, path);
+      return;
+    }
+    if (typeof value === 'string') {
+      if (path && value.length > 0 && value.length <= 60 && !NOT_A_CODE.test(value)) record(path, value);
+      return;
+    }
+    // Canonical-EJSON wrappers ({ $oid }, { $date }, …) are not sub-documents.
+    if (!isRecord(value) || Object.keys(value).some((k) => k.startsWith('$'))) return;
+    for (const [k, v] of Object.entries(value)) walk(v, path ? `${path}.${k}` : k);
+  };
+  for (const doc of docs) walk(doc, '');
+
+  const out: Record<string, string[]> = {};
+  for (const [path, { total, counts }] of stats) {
+    const name = path.slice(path.lastIndexOf('.') + 1);
+    const repeats = counts.size <= Math.max(3, total * 0.5);
+    if (counts.size > MAX_VALUES || !(CODE_NAME.test(name) || repeats)) continue;
+    // Strict (documented allowed values): code-named fields, or values that all look like
+    // codes (UPPER_CASE / digits); never ids, people or free text.
+    if (opts.strict) {
+      const values = [...counts.keys()];
+      const codeLike = values.every((v) => CODE_VALUE.test(v));
+      if (NOT_ENUM_NAME.test(name)) continue;
+      if (!CODE_NAME.test(name) && (!codeLike || ID_NAME.test(name))) continue;
+      if (values.some((v) => /\s{2,}|[.!?]\s/.test(v)) || counts.size > 40) continue;
+    }
+    out[path] = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([v]) => v);
+  }
+  return out;
+}
+
+/**
+ * Fill empty `enum` (allowed values) of fields from code-like values seen in sample
+ * documents. Documented allowed values are never touched. Returns the tree and
+ * how many fields got values.
+ */
+export function withSampledEnums(root: FieldMap, docs: unknown[]): { fields: FieldMap; filled: number } {
+  const values = sampleValues(docs, { strict: true });
+  let fields = root;
+  let filled = 0;
+  for (const f of flattenFields(root)) {
+    const seen = values[f.mongoPath];
+    if (!seen?.length || f.def.enum?.length || childMap(f.def) || f.def.type === 'object') continue;
+    fields = withFieldPatch(fields, f.key, { enum: [...seen].sort((a, b) => a.localeCompare(b)) });
+    filled += 1;
+  }
+  return { fields, filled };
+}
+
 /**
  * Merge inferred fields into a documented tree: new fields are added, missing
  * types filled in; everything the user already documented is kept as is.

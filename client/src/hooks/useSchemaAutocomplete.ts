@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import type { ConnectionContext } from '../lib/api';
-import { collectionNames, peekSampledFields, sampledFields } from '../lib/fieldCatalog';
+import { collectionNames, knownValues, peekSampledFields, sampledFields } from '../lib/fieldCatalog';
 import { monaco } from '../lib/monaco';
 import {
   analyzeScript,
@@ -90,7 +90,14 @@ async function fieldsFor(ctx: CompletionContext, collection: string | null, wait
     }
   }
   const merged = sampled ? mergeFields(documented, sampled).fields : documented;
-  return flattenSchema(merged);
+  const list = flattenSchema(merged);
+  if (!ctx.conn || !ctx.db) return list;
+  // Values seen in the data (sample, or a deep scan of chosen fields).
+  const values = knownValues(ctx.conn, ctx.db, collection);
+  return list.map((f) => {
+    const seen = values[f.path.join('.')];
+    return seen?.length ? { ...f, values: seen } : f;
+  });
 }
 
 function toItems(
@@ -328,14 +335,16 @@ async function provideScript(
   if (cmp) {
     const left = before.slice(0, cmp.index).trimEnd();
     const def = typer.fieldOf(typer.resolveBefore(left, left.length));
-    if (def?.enum?.length) {
+    const codes = [...new Set([...(def?.enum ?? []), ...(def?.values ?? [])])];
+    if (def && codes.length) {
       const quote = cmp[1] as '"' | "'";
-      const items: Suggestion[] = def.enum.map((code) => ({
+      const documented = new Set(def.enum ?? []);
+      const items: Suggestion[] = codes.map((code, i) => ({
         label: code,
-        kind: 'enum',
-        insertText: `${quote}${code}${quote}`,
-        detail: def.path.join('.'),
-        sortText: `0${code}`,
+        kind: documented.has(code) ? 'enum' : 'value',
+        insertText: `${quote}${code.replace(/\\/g, '\\\\').replace(new RegExp(quote, 'g'), `\\${quote}`)}${quote}`,
+        detail: documented.has(code) ? def.path.join('.') : `${def.path.join('.')} · seen in data`,
+        sortText: documented.has(code) ? `0${code}` : `1${String(i).padStart(4, '0')}`,
       }));
       return { suggestions: toItems(items, model, position, cmp[2] as string, quote) };
     }
@@ -414,6 +423,7 @@ async function provideHover(model: monaco.editor.ITextModel, position: monaco.Po
   const lines = [`\`${describeType(t)}\`${def?.type && !def.isArray ? ` : ${def.type}` : ''}`];
   if (def?.description) lines.push(def.description);
   if (def?.enum?.length) lines.push(`Codes: ${def.enum.map((c) => `\`${c}\``).join(', ')}`);
+  else if (def?.values?.length) lines.push(`Seen in data: ${def.values.slice(0, 20).map((c) => `\`${c}\``).join(', ')}${def.values.length > 20 ? ', …' : ''}`);
   if (t.t === 'value') {
     const kids = typer.children({ ...t, array: false });
     if (kids.length) lines.push(`Fields: ${kids.map((f) => f.path[f.path.length - 1]).join(', ')}`);

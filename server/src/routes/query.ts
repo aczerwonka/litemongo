@@ -96,9 +96,10 @@ export async function queryRoutes(app: FastifyInstance): Promise<void> {
   });
 
   /**
-   * Schema sampling: the first N documents by _id, the last N by _id and N random
-   * ones ($sample), de-duplicated. Gives a much better picture of a collection's
-   * shape over time than "the first 200".
+   * Schema sampling: the first N documents by _id, the last N by _id, N around
+   * the 25th and 75th percentile of _id order and N random ones ($sample),
+   * de-duplicated. Gives a much better picture of a collection's shape (and of
+   * the codes it uses) over time than "the first 200".
    */
   app.post('/api/query/sample', async (request) => {
     const body = asRecord(request.body, 'body');
@@ -107,22 +108,40 @@ export async function queryRoutes(app: FastifyInstance): Promise<void> {
     const first = boundedInt(body, 'first', { fallback: 10, min: 0, max: 500 });
     const last = boundedInt(body, 'last', { fallback: 10, min: 0, max: 500 });
     const random = boundedInt(body, 'random', { fallback: 10, min: 0, max: 500 });
+    const p25 = boundedInt(body, 'p25', { fallback: 0, min: 0, max: 500 });
+    const p75 = boundedInt(body, 'p75', { fallback: 0, min: 0, max: 500 });
     const db = await dbFor(request, optionalString(body, 'db'));
     const coll = db.collection(collection);
     const maxTimeMS = 15_000;
 
     const started = performance.now();
-    const [head, tail, sampled] = await Promise.all([
+    // Percentile windows need the size: the metadata estimate when unfiltered,
+    // a bounded count otherwise (a skip past the end just returns nothing).
+    const total =
+      p25 + p75 === 0
+        ? 0
+        : Object.keys(filter).length === 0
+          ? await coll.estimatedDocumentCount({ maxTimeMS }).catch(() => 0)
+          : await coll.countDocuments(filter, { maxTimeMS, limit: 1_000_000 }).catch(() => 0);
+    const around = (share: number, size: number) => {
+      if (size === 0 || total === 0) return Promise.resolve([]);
+      const skip = Math.max(0, Math.round(total * share - size / 2));
+      return coll.find(filter, { maxTimeMS }).sort({ _id: 1 }).skip(skip).limit(size).toArray();
+    };
+    const [head, tail, q1, q3, sampled] = await Promise.all([
       first > 0 ? coll.find(filter, { maxTimeMS }).sort({ _id: 1 }).limit(first).toArray() : [],
       last > 0 ? coll.find(filter, { maxTimeMS }).sort({ _id: -1 }).limit(last).toArray() : [],
+      around(0.25, p25),
+      around(0.75, p75),
       random > 0
         ? coll.aggregate([{ $match: filter }, { $sample: { size: random } }], { maxTimeMS }).toArray()
         : [],
     ]);
     const seen = new Set<string>();
     const documents = [];
-    const counts = { first: 0, last: 0, random: 0 };
-    for (const [source, docs] of [['first', head], ['last', tail], ['random', sampled]] as const) {
+    const counts = { first: 0, last: 0, p25: 0, p75: 0, random: 0 };
+    const sources = [['first', head], ['last', tail], ['p25', q1], ['p75', q3], ['random', sampled]] as const;
+    for (const [source, docs] of sources) {
       for (const d of docs) {
         const key = JSON.stringify(toEjson(d._id ?? null));
         if (seen.has(key)) continue;

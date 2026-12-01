@@ -1,6 +1,7 @@
 import { Fragment, useMemo, useState } from 'react';
 import { useCollectionNames } from '../hooks/useCollectionInfo';
 import { api, defaultDbFromUri } from '../lib/api';
+import { SAMPLE_DEFAULTS } from '../lib/fieldCatalog';
 import {
   childMap,
   FIELD_TYPES,
@@ -12,6 +13,7 @@ import {
   withField,
   withFieldPatch,
   withoutField,
+  withSampledEnums,
   type FieldDef,
   type FieldMap,
   type FlatField,
@@ -35,8 +37,8 @@ import { Button, inputClass, Modal, toast, useServerInfo } from './ui';
  * link suggestions, the ID remapper and the MCP endpoint.
  */
 
-/** Default schema sample: first / last N by _id plus N random documents. */
-const SAMPLE = { first: 10, last: 10, random: 10 };
+/** Default schema sample: first / last N by _id, N around p25 / p75, N random documents. */
+const SAMPLE = { ...SAMPLE_DEFAULTS };
 
 const cellInput =
   'w-full rounded border border-transparent bg-transparent px-1 py-0.5 text-[13px] text-zinc-200 outline-none hover:border-zinc-700 focus:border-emerald-500 focus:bg-zinc-950';
@@ -191,13 +193,14 @@ function CollectionEditor({ collection, db, canScan }: { collection: string; db:
       const res = await api.sample(contextFor(profile, forceReadOnly), { db, collection, ...sample });
       const inferred = inferFields(res.documents);
       const merged = mergeFields(fields, inferred.fields);
-      updateSchema(collection, (s) => ({ ...s, coreFields: merged.fields, idPaths: s.idPaths ?? ['_id'] }));
+      const coded = withSampledEnums(merged.fields, res.documents);
+      updateSchema(collection, (s) => ({ ...s, coreFields: coded.fields, idPaths: s.idPaths ?? ['_id'] }));
       setCoverage(inferred.coverage);
       setScanned(res.documents.length);
       toast(
         res.documents.length === 0
           ? `${collection} is empty — nothing to scan`
-          : `Sampled ${res.documents.length} document${res.documents.length === 1 ? '' : 's'} (first ${res.counts.first}, last ${res.counts.last}, random ${res.counts.random}): ${merged.added} new field${merged.added === 1 ? '' : 's'}`,
+          : `Sampled ${res.documents.length} document${res.documents.length === 1 ? '' : 's'} (first ${res.counts.first}, last ${res.counts.last}, p25 ${res.counts.p25}, p75 ${res.counts.p75}, random ${res.counts.random}): ${merged.added} new field${merged.added === 1 ? '' : 's'}, allowed values filled for ${coded.filled}`,
       );
     } catch (err) {
       toast((err as Error).message, 'error');
@@ -234,12 +237,14 @@ function CollectionEditor({ collection, db, canScan }: { collection: string; db:
           </select>
         </label>
         <div className="ml-auto flex items-center gap-2">
-          <fieldset className="flex items-center gap-1 text-xs text-zinc-400" title="Sample: the first and last documents by _id plus random ones ($sample)">
+          <fieldset className="flex items-center gap-1 text-xs text-zinc-400" title="Sample: the first and last documents by _id, documents around the 25th / 75th percentile of _id order, plus random ones ($sample)">
             <legend className="sr-only">Sample size</legend>
             {(
               [
                 ['first', 'First'],
                 ['last', 'Last'],
+                ['p25', 'P25'],
+                ['p75', 'P75'],
                 ['random', 'Random'],
               ] as const
             ).map(([key, label]) => (
@@ -258,10 +263,10 @@ function CollectionEditor({ collection, db, canScan }: { collection: string; db:
           </fieldset>
           <Button
             onClick={scan}
-            disabled={!canScan || scanning || sample.first + sample.last + sample.random === 0}
+            disabled={!canScan || scanning || sample.first + sample.last + sample.p25 + sample.p75 + sample.random === 0}
             title={
               canScan
-                ? `Sample the first ${sample.first} and last ${sample.last} documents by _id plus ${sample.random} random ones, and add the fields they carry`
+                ? `Sample the first ${sample.first} and last ${sample.last} documents by _id, ${sample.p25} around p25, ${sample.p75} around p75 and ${sample.random} random ones, and add the fields they carry`
                 : 'Connect to a database that has this collection to scan it'
             }
           >

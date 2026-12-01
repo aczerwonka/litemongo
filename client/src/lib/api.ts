@@ -115,12 +115,15 @@ export interface SampleParams {
   first?: number;
   last?: number;
   random?: number;
+  /** Documents around the 25th / 75th percentile of _id order. */
+  p25?: number;
+  p75?: number;
   filter?: EjsonDoc;
 }
 
 export interface SampleResponse {
   documents: EjsonDoc[];
-  counts: { first: number; last: number; random: number };
+  counts: { first: number; last: number; p25: number; p75: number; random: number };
   ms: number;
 }
 
@@ -154,7 +157,7 @@ export const api = {
   runRecipe: (conn: ConnectionContext, params: { db: string; recipe: Recipe; params: Record<string, string> }) =>
     call<RecipeRunResponse>('POST', '/api/recipe/run', { conn, body: params }),
 
-  /** Schema sample: first / last N by _id plus N random documents. */
+  /** Schema sample: first / last N by _id, N around the 25th / 75th percentile, N random. */
   sample: (conn: ConnectionContext, params: SampleParams) =>
     call<SampleResponse>('POST', '/api/query/sample', { conn, body: params }),
 
@@ -167,7 +170,7 @@ export const api = {
 
   distinct: (
     conn: ConnectionContext,
-    params: { db: string; collection: string; field: string; filter: EjsonDoc; sampleLimit?: number },
+    params: { db: string; collection: string; field: string; filter: EjsonDoc; sampleLimit?: number; limit?: number },
   ) => call<DistinctResponse>('POST', '/api/query/distinct', { conn, body: params }),
 
   exportBundle: (

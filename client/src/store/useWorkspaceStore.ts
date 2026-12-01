@@ -5,7 +5,42 @@ import type { CollectionSchema, QueryPreset, Recipe, RelationBlueprint, Workspac
 
 /** Portable workspace config (litemongo.config.json): schemas, blueprints, presets, renumbering rules. */
 
-export const EXAMPLE_CONFIG = exampleConfig as unknown as WorkspaceConfig;
+const RAW_EXAMPLE = exampleConfig as unknown as WorkspaceConfig;
+
+/** Description texts of the bundled example (collection- and field-level). */
+function exampleDescriptions(config: WorkspaceConfig): Set<string> {
+  const out = new Set<string>();
+  const walk = (v: unknown) => {
+    if (Array.isArray(v)) v.forEach(walk);
+    else if (isRecord(v)) {
+      for (const [k, x] of Object.entries(v)) {
+        if (k === 'description' && typeof x === 'string') out.add(x);
+        else walk(x);
+      }
+    }
+  };
+  walk(config.schemas);
+  return out;
+}
+const EXAMPLE_DESCRIPTIONS = exampleDescriptions(RAW_EXAMPLE);
+
+/** Schemas without the bundled example's descriptions (user-written ones are kept). */
+function withoutExampleDescriptions(config: WorkspaceConfig): WorkspaceConfig {
+  const strip = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(strip);
+    if (!isRecord(v)) return v;
+    const out: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v)) {
+      if (k === 'description' && typeof x === 'string' && EXAMPLE_DESCRIPTIONS.has(x)) continue;
+      out[k] = strip(x);
+    }
+    return out;
+  };
+  return config.schemas ? { ...config, schemas: strip(config.schemas) as WorkspaceConfig['schemas'] } : config;
+}
+
+/** Bundled example (structure, codes, blueprints, presets) without its prose descriptions. */
+export const EXAMPLE_CONFIG = withoutExampleDescriptions(RAW_EXAMPLE);
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -149,7 +184,17 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         set((s) => ({ config: { ...s.config, recipes: (s.config.recipes ?? []).filter((r) => r.id !== id) } })),
       resetToExample: () => set({ config: EXAMPLE_CONFIG }),
     }),
-    { name: 'litemongo.workspace', version: 1, storage: createJSONStorage(() => localStorage) },
+    {
+      name: 'litemongo.workspace',
+      version: 2,
+      storage: createJSONStorage(() => localStorage),
+      // v2: drop the example's descriptions from configs saved before.
+      migrate: (persisted, version) => {
+        const state = persisted as { config?: WorkspaceConfig };
+        if (version < 2 && state?.config) return { ...state, config: withoutExampleDescriptions(state.config) };
+        return persisted as WorkspaceState;
+      },
+    },
   ),
 );
 

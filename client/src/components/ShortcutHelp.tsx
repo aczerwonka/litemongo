@@ -14,6 +14,7 @@ const GROUPS: { title: string; items: [keys: string[], what: string][] }[] = [
       [['alt+KeyL'], 'Link a collection (relation)'],
       [['alt+KeyS'], 'Schema of the current collection'],
       [['alt+KeyI'], 'Collection indexes'],
+      [['alt+KeyU'], 'Value suggestions / deep scan of chosen fields'],
       [['alt+KeyC'], 'Copy results as EJSON'],
       [['alt+KeyP'], 'Paste an EJSON bundle'],
     ],

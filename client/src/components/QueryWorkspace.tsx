@@ -14,6 +14,7 @@ import { useSchemas } from '../store/useWorkspaceStore';
 import type { RelationLevel } from '../types';
 import { BadgeToggle, DataViewer } from './DataViewer';
 import { IndexDrawer } from './IndexDrawer';
+import { ValueScanDrawer } from './ValueScanDrawer';
 import { useTransferModal } from './ImportExportModal';
 import { focusEditor, JsonEditor } from './JsonEditor';
 import { RecipeWorkspace } from './RecipeWorkspace';
@@ -135,6 +136,7 @@ function Workspace({ tab, active }: { tab: QueryTab; active: boolean }) {
   const [selection, setSelection] = useState<Set<number>>(new Set());
   const [copying, setCopying] = useState(false);
   const [showIndexes, setShowIndexes] = useState(false);
+  const [showValues, setShowValues] = useState(false);
   const resultsRef = useRef<HTMLDivElement>(null);
   const editorsHeight = usePaneSize('query.editors', 128);
 
@@ -231,6 +233,7 @@ function Workspace({ tab, active }: { tab: QueryTab; active: boolean }) {
     },
     'alt+KeyL': () => openLink({}),
     'alt+KeyI': () => setShowIndexes((v) => !v),
+    'alt+KeyU': () => setShowValues((v) => !v),
     'alt+KeyC': () => {
       if (canCopy) void copy();
     },
@@ -273,6 +276,9 @@ function Workspace({ tab, active }: { tab: QueryTab; active: boolean }) {
         </Button>
         <Button onClick={() => setShowIndexes(true)} disabled={!indexDb} title="Collection indexes (Alt+I)">
           ⚿ Indexes
+        </Button>
+        <Button onClick={() => setShowValues(true)} disabled={!indexDb || !profile} title="Value suggestions: sampled codes per field, deep scan of chosen fields (Alt+U)">
+          ⌕ Values
         </Button>
         <SaveViewButton tab={tab} />
         <Button variant="primary" onClick={() => run()} disabled={result.isFetching} title="Run (Ctrl/Cmd+Enter)">
@@ -360,6 +366,15 @@ function Workspace({ tab, active }: { tab: QueryTab; active: boolean }) {
         )}
       </div>
 
+      {showValues && profile && indexDb && tab.collection && (
+        <ValueScanDrawer
+          conn={contextFor(profile, forceReadOnly)}
+          db={indexDb}
+          collection={tab.collection}
+          lastFilter={data && data.spec.collection === tab.collection && data.spec.db === indexDb ? data.spec.filter : undefined}
+          onClose={() => setShowValues(false)}
+        />
+      )}
       {showIndexes && profile && indexDb && tab.collection && (
         <IndexDrawer
           conn={contextFor(profile, forceReadOnly)}

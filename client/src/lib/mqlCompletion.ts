@@ -14,6 +14,8 @@ export interface SchemaField {
   type?: string;
   description?: string;
   enum?: string[];
+  /** Values seen in the data (sample or deep scan), offered after the documented codes. */
+  values?: string[];
   isArray: boolean;
 }
 
@@ -191,13 +193,29 @@ function valueOperatorItems(def: SchemaField | undefined, opts: EngineOptions): 
 
 function enumItems(def: SchemaField | undefined, field: string[], cursor: CursorContext): Suggestion[] {
   const q = cursor.quote ?? '"';
-  return (def?.enum ?? []).map((code) => ({
+  const quoted = (v: string) => (q === "'" ? `'${v.replace(/'/g, "\\'")}'` : JSON.stringify(v));
+  const codes = def?.enum ?? [];
+  const documented = new Set(codes);
+  const items: Suggestion[] = codes.map((code) => ({
     label: code,
     kind: 'enum',
     detail: field.join('.'),
-    insertText: q === "'" ? `'${code.replace(/'/g, "\\'")}'` : JSON.stringify(code),
+    insertText: quoted(code),
     sortText: `0${code}`,
   }));
+  // Seen in the data: kept in frequency order after the documented codes.
+  (def?.values ?? [])
+    .filter((v) => !documented.has(v))
+    .forEach((v, i) =>
+      items.push({
+        label: v,
+        kind: 'value',
+        detail: `${field.join('.')} · seen in data`,
+        insertText: quoted(v),
+        sortText: `1${String(i).padStart(4, '0')}`,
+      }),
+    );
+  return items;
 }
 
 /** Filter / query semantics: `keys` as produced by analyzeCursor, relative to the filter root. */
