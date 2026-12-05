@@ -127,6 +127,35 @@ export interface SampleResponse {
   ms: number;
 }
 
+/** One MongoDB found by the local Docker / port scan (see server/src/lib/dockerScan.ts). */
+export interface ScanCandidate {
+  key: string;
+  source: 'docker' | 'port';
+  container?: {
+    id: string;
+    name: string;
+    image: string;
+    state: string;
+    runtime: string;
+    composeProject?: string;
+    composeService?: string;
+  };
+  host: string;
+  port: number | null;
+  internalPort: number;
+  database?: string;
+  replicaSet?: string;
+  credentials: { username: string; password: string; authSource: string; database?: string; source: string; ok?: boolean }[];
+  notes: string[];
+  probe: { reachable: boolean; version?: string; setName?: string; noAuth?: boolean; error?: string };
+}
+
+export interface ScanResponse {
+  methods: { name: string; ok: boolean; detail: string }[];
+  candidates: ScanCandidate[];
+  ms: number;
+}
+
 type TransferConfig =Pick<WorkspaceConfig, 'schemas' | 'renumberingRules'>;
 
 export const api = {
@@ -177,6 +206,24 @@ export const api = {
     conn: ConnectionContext,
     params: { db: string; collection: string; filter: EjsonDoc; sort: EjsonDoc; limit: number; blueprint?: RelationBlueprint },
   ) => call<{ bundle: string; counts: Record<string, number> }>('POST', '/api/transfer/export', { conn, body: params }),
+
+  /** Full document by _id (no projection), for the editor. */
+  getDocument: (conn: ConnectionContext, params: { db: string; collection: string; id: unknown }) =>
+    call<{ document: EjsonDoc }>('POST', '/api/document/get', { conn, body: params }),
+
+  /** Replace one document by _id (blocked on read-only connections). */
+  updateDocument: (conn: ConnectionContext, params: { db: string; collection: string; id: unknown; document: EjsonDoc }) =>
+    call<{ matched: number; modified: number }>('POST', '/api/document/update', { conn, body: params }),
+
+  /** Delete documents by _id (blocked on read-only connections). */
+  deleteDocuments: (conn: ConnectionContext, params: { db: string; collection: string; ids: unknown[] }) =>
+    call<{ deleted: number }>('POST', '/api/document/delete', { conn, body: params }),
+
+  /** Is the local Docker scan usable from this browser (server on localhost)? */
+  dockerAvailable: () => call<{ available: boolean; reason?: string }>('GET', '/api/docker/available'),
+
+  /** Find MongoDB containers / ports on this machine, with the credentials they were started with. */
+  dockerScan: () => call<ScanResponse>('POST', '/api/docker/scan'),
 
   dryRun: (params: { bundle: string; remap: boolean } & TransferConfig) =>
     call<{ summary: RemapSummary; preview: string }>('POST', '/api/transfer/dry-run', { body: params }),

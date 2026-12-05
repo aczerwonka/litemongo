@@ -7,7 +7,7 @@ import { analyzeCursor, resolveField, type CursorContext } from './queryContext'
  * adapter turns them into CompletionItems.
  */
 
-export type QueryKind = 'filter' | 'projection' | 'sort' | 'update' | 'pipeline' | 'fieldName';
+export type QueryKind = 'filter' | 'projection' | 'sort' | 'update' | 'pipeline' | 'fieldName' | 'document';
 
 export interface SchemaField {
   path: string[];
@@ -17,6 +17,10 @@ export interface SchemaField {
   /** Values seen in the data (sample or deep scan), offered after the documented codes. */
   values?: string[];
   isArray: boolean;
+  /** Share (0..1) of sampled parent objects that carry the field. */
+  coverage?: number;
+  /** Array of sub-documents (has item fields). */
+  hasItems?: boolean;
 }
 
 export interface Suggestion {
@@ -307,7 +311,80 @@ function pipelineSuggestions(fields: SchemaField[], cursor: CursorContext, opts:
   }
 }
 
-export function complete(kind: QueryKind, textBefore: string, fields: SchemaField[], opts: EngineOptions): CompletionResult {
+/** Escape text for a snippet choice `${1|a,b|}`. */
+function choiceText(v: string): string {
+  return v.replace(/[\\,|$}]/g, (c) => `\\${c}`);
+}
+
+/** Value template for a new field of a whole document, by its (documented or sampled) type. */
+function valueTemplate(f: SchemaField): string {
+  const codes = [...new Set([...(f.enum ?? []), ...(f.values ?? [])])].slice(0, 30);
+  if (codes.length > 0 && (!f.type || f.type === 'string')) return `"\${1|${codes.map(choiceText).join(',')}|}"`;
+  switch (f.isArray ? 'array' : f.type) {
+    case 'array':
+      return f.hasItems ? '[\n\t{\n\t\t$0\n\t}\n]' : '[$0]';
+    case 'object':
+      return '{\n\t$0\n}';
+    case 'string':
+      return '"$1"';
+    case 'Int32':
+    case 'Double':
+    case 'number':
+      return '${1:0}';
+    case 'Long':
+      return '{ "\\$numberLong": "${1:0}" }';
+    case 'Decimal128':
+      return '{ "\\$numberDecimal": "${1:0}" }';
+    case 'Date':
+      return `{ "\\$date": "\${1:${new Date().toISOString()}}" }`;
+    case 'ObjectId':
+      return '{ "\\$oid": "$1" }';
+    case 'UUID':
+      return '{ "\\$uuid": "$1" }';
+    case 'boolean':
+    case 'bool':
+      return '${1|true,false|}';
+    default:
+      return '$0';
+  }
+}
+
+/**
+ * Whole-document editing: at a key, the fields documents of this collection
+ * usually have at that level (most common first, ones already present skipped),
+ * inserted with a value template of their type; at a value, its codes.
+ */
+function documentSuggestions(fields: SchemaField[], cursor: CursorContext, opts: EngineOptions, present: Set<string>): Suggestion[] {
+  const path = cursor.keys.filter((k): k is string => k !== null);
+  if (cursor.position === 'value') {
+    if (cursor.keys[cursor.keys.length - 1] === null) return [];
+    const def = fields.find((f) => f.path.join('.') === path.join('.'));
+    return enumItems(def, path, cursor);
+  }
+  const out: Suggestion[] = [];
+  for (const f of fields) {
+    if (f.path.length !== path.length + 1 || path.some((seg, i) => f.path[i] !== seg)) continue;
+    const name = f.path[path.length] as string;
+    if (name === '_id' && path.length === 0) continue;
+    if (present.has(name)) continue;
+    const share = f.coverage;
+    const container = f.isArray || f.type === 'object';
+    out.push({
+      label: name,
+      kind: 'field',
+      insertText: `${keyText(name, cursor.quote, opts, true)}${valueTemplate(f)}`,
+      snippet: true,
+      detail: [f.isArray ? (f.hasItems ? 'array of objects' : 'array') : f.type, share !== undefined ? `in ${Math.round(share * 100)}% of documents` : 'documented'].filter(Boolean).join(' · '),
+      documentation: [f.description, f.enum?.length ? `Codes: ${f.enum.join(', ')}` : f.values?.length ? `Seen: ${f.values.slice(0, 15).join(', ')}` : ''].filter(Boolean).join('\n\n') || undefined,
+      // Most common first; documented-only fields (no sample) after the sampled ones.
+      sortText: `${String(Math.round((1 - (share ?? 0.5)) * 1000)).padStart(4, '0')}${name}`,
+      retrigger: container,
+    });
+  }
+  return out;
+}
+
+export function complete(kind: QueryKind, textBefore: string, fields: SchemaField[], opts: EngineOptions, present: Set<string> = new Set()): CompletionResult {
   const cursor = analyzeCursor(textBefore);
   let suggestions: Suggestion[] = [];
   switch (kind) {
@@ -323,6 +400,9 @@ export function complete(kind: QueryKind, textBefore: string, fields: SchemaFiel
       break;
     case 'pipeline':
       suggestions = pipelineSuggestions(fields, cursor, opts);
+      break;
+    case 'document':
+      suggestions = documentSuggestions(fields, cursor, opts, present);
       break;
     case 'fieldName':
       if (cursor.quote) {

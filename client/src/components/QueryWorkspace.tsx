@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useHotkeys } from '../hooks/useHotkeys';
 import { useRunResult } from '../hooks/useRunResult';
 import { api, defaultDbFromUri } from '../lib/api';
 import { copyText } from '../lib/clipboard';
 import { parseQueryText } from '../lib/ejson';
-import { contextFor, useProfile, type ConnectionProfile } from '../store/useConnectionStore';
+import { contextFor, ENV_STYLES, useProfile, type ConnectionProfile } from '../store/useConnectionStore';
+import { queryClient } from '../lib/queryClient';
+import { DeleteDocuments, DocActionsContext, DocumentEditor, RowMenu, type DocActions } from './DocumentActions';
 import { useLive } from '../store/useSessionStore';
 import { connect } from '../lib/connections';
 import { useTabStore, type QueryTab, type ViewMode } from '../store/useTabStore';
@@ -137,6 +139,10 @@ function Workspace({ tab, active }: { tab: QueryTab; active: boolean }) {
   const [copying, setCopying] = useState(false);
   const [showIndexes, setShowIndexes] = useState(false);
   const [showValues, setShowValues] = useState(false);
+  const [editing, setEditing] = useState<{ id: unknown } | null>(null);
+  const [deleting, setDeleting] = useState<unknown[] | null>(null);
+  const [menu, setMenu] = useState<{ index: number; x: number; y: number } | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
   const resultsRef = useRef<HTMLDivElement>(null);
   const editorsHeight = usePaneSize('query.editors', 128);
 
@@ -224,6 +230,37 @@ function Workspace({ tab, active }: { tab: QueryTab; active: boolean }) {
   const indexDb = tab.db ?? (profile ? defaultDbFromUri(profile.uri) : null);
   const conn = profile ? contextFor(profile, forceReadOnly) : undefined;
   const canCopy = !!data && data.docs.length > 0 && !copying;
+
+  // Edit / delete work on the root collection of the last run, by _id.
+  const selectedIds = data ? [...selection].sort((a, b) => a - b).map((i) => data.docs[i]?._id) : [];
+  const idsOk = selectedIds.length > 0 && selectedIds.every((id) => id !== undefined);
+  const roBlock = conn?.readOnly
+    ? forceReadOnly || (profile && ENV_STYLES[profile.env].locked)
+      ? 'This connection is always read-only (PROD / CLIENT or FORCE_READ_ONLY)'
+      : 'Read-only connection: click 🔒 READ-ONLY in the header to enable writes'
+    : null;
+  const writeBlock = roBlock ?? (!idsOk && selection.size > 0 ? 'Selected rows have no _id (projection excludes it)' : null);
+  const docs = data?.docs;
+  const docActions = useMemo<DocActions>(() => {
+    const idAt = (i: number) => {
+      const id = docs?.[i]?._id;
+      if (id === undefined) toast('This row has no _id (projection excludes it)', 'error');
+      return id;
+    };
+    return {
+      blocked: roBlock,
+      edit: (i) => {
+        const id = idAt(i);
+        if (id !== undefined) setEditing({ id });
+      },
+      remove: (i) => {
+        const id = idAt(i);
+        if (id !== undefined) setDeleting([id]);
+      },
+      openMenu: (index, x, y) => setMenu({ index, x, y }),
+    };
+  }, [docs, roBlock]);
+  const refresh = () => void queryClient.invalidateQueries({ queryKey: ['run', tab.id] });
 
   useHotkeys({
     'mod+Enter': () => run(),
@@ -327,6 +364,25 @@ function Workspace({ tab, active }: { tab: QueryTab; active: boolean }) {
           </span>
         )}
         <div className="ml-auto flex gap-2">
+          {data && data.docs.length > 0 && (
+            <>
+              <Button
+                onClick={() => setEditing({ id: selectedIds[0] })}
+                disabled={selection.size !== 1 || !!writeBlock}
+                title={writeBlock ?? (selection.size === 1 ? 'Edit the selected document' : 'Tick one row (checkbox) to edit, or use ✎ on the row')}
+              >
+                ✎ Edit
+              </Button>
+              <Button
+                variant={selection.size > 0 ? 'danger' : 'default'}
+                onClick={() => setDeleting(selectedIds)}
+                disabled={selection.size === 0 || !!writeBlock}
+                title={writeBlock ?? (selection.size > 0 ? `Delete ${selection.size} selected document(s) by _id` : 'Tick rows (checkbox) to delete, or use 🗑 on the row')}
+              >
+                🗑 Delete{selection.size > 0 ? ` ${selection.size}` : ''}
+              </Button>
+            </>
+          )}
           <Button onClick={copy} disabled={!canCopy} title="Copy as EJSON bundle (Alt+C)">
             {copying ? 'Copying…' : selection.size > 0 ? `⧉ Copy ${selection.size} selected` : '⧉ Copy all as EJSON'}
           </Button>
@@ -341,6 +397,7 @@ function Workspace({ tab, active }: { tab: QueryTab; active: boolean }) {
           <div className="p-4 text-sm text-zinc-500">Press Run (Ctrl/Cmd+Enter) to execute the query.</div>
         )}
         {data && (
+          <DocActionsContext.Provider value={docActions}>
           <DataViewer
             collection={data.spec.collection}
             docs={data.docs}
@@ -363,6 +420,7 @@ function Workspace({ tab, active }: { tab: QueryTab; active: boolean }) {
             columns={tab.columns ?? {}}
             onColumnsChange={(columns) => set({ columns })}
           />
+          </DocActionsContext.Provider>
         )}
       </div>
 
@@ -373,6 +431,42 @@ function Workspace({ tab, active }: { tab: QueryTab; active: boolean }) {
           collection={tab.collection}
           lastFilter={data && data.spec.collection === tab.collection && data.spec.db === indexDb ? data.spec.filter : undefined}
           onClose={() => setShowValues(false)}
+        />
+      )}
+      {menu && (
+        <RowMenu
+          x={menu.x}
+          y={menu.y}
+          blocked={roBlock}
+          selectedCount={selection.has(menu.index) ? selection.size : 0}
+          onEdit={() => docActions.edit(menu.index)}
+          onDelete={() => docActions.remove(menu.index)}
+          onDeleteSelected={() => {
+            if (idsOk) setDeleting(selectedIds);
+            else toast('Selected rows have no _id (projection excludes it)', 'error');
+          }}
+          onClose={closeMenu}
+        />
+      )}
+      {editing && conn && data && (
+        <DocumentEditor
+          conn={conn}
+          db={data.spec.db}
+          collection={data.spec.collection}
+          id={editing.id}
+          onClose={() => setEditing(null)}
+          onSaved={refresh}
+        />
+      )}
+      {deleting && conn && data && profile && (
+        <DeleteDocuments
+          conn={conn}
+          db={data.spec.db}
+          collection={data.spec.collection}
+          ids={deleting}
+          envLabel={`${ENV_STYLES[profile.env].label} · ${profile.name}`}
+          onClose={() => setDeleting(null)}
+          onDeleted={refresh}
         />
       )}
       {showIndexes && profile && indexDb && tab.collection && (

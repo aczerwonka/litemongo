@@ -50,6 +50,24 @@ describe('read-only guard', () => {
     assert.doesNotMatch(res.body, /never_reached@|127\.0\.0\.1:1\/never_reached/);
   });
 
+  it('guards document update and delete (fail-closed)', async () => {
+    for (const [url, body] of [
+      ['/api/document/update', { collection: 'c', id: { $oid: '673400000000000000000001' }, document: { a: 1 } }],
+      ['/api/document/delete', { collection: 'c', ids: [{ $oid: '673400000000000000000001' }] }],
+    ] as const) {
+      const res = await app.inject({ method: 'POST', url, headers: { 'x-mongo-uri': NO_DB_URI }, payload: body });
+      assert.equal(res.statusCode, 403, url);
+      assert.equal(res.json().error, 'READ_ONLY');
+    }
+  });
+
+  it('allows the docker scan only from localhost', async () => {
+    const remote = await app.inject({ method: 'GET', url: '/api/docker/available', remoteAddress: '10.0.0.5', headers: { host: 'jump:3001' } });
+    assert.equal(remote.json().available, false);
+    const rebinding = await app.inject({ method: 'POST', url: '/api/docker/scan', headers: { host: 'evil.example:3001' } });
+    assert.equal(rebinding.statusCode, 403);
+  });
+
   it('does not guard the dry-run preview', async () => {
     const res = await app.inject({ method: 'POST', url: '/api/transfer/dry-run', payload });
     assert.equal(res.statusCode, 200);

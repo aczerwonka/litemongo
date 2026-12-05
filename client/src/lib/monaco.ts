@@ -21,6 +21,8 @@ self.MonacoEnvironment = {
 // Queries accept shell helpers (ObjectId("…"), ISODate("…")) and unquoted keys,
 // which strict JSON validation would flag. We parse and report errors ourselves.
 jsonDefaults.setDiagnosticsOptions({ validate: false, allowComments: true });
+// Our own schema-driven completion only: no generic JSON-schema items ("$schema").
+jsonDefaults.setModeConfiguration({ ...jsonDefaults.modeConfiguration, completionItems: false });
 
 loader.config({ monaco });
 

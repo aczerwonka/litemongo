@@ -29,6 +29,8 @@ LiteMongo is built for exactly that:
 - **🔗 Link collections in one click.** Click `+ claims2 on policyId`, and suggestions come from your schema and field names. LiteMongo runs **one batched `$in` query per level** (up to 3 levels) instead of a heavy `$lookup`, so it stays fast and safe on production.
 - **🪆 Nested table.** Each policy unfolds in place into its claims, and each claim into its items. Readable `code` badges such as `[POL2-2025-00001]` and `[TRIP_CANCELLED]` show what you're looking at without opening JSON.
 - **📋 Copy a whole case between environments.** Copy the master and all linked documents as Extended JSON, then paste them into your local database with **automatic ID remapping**. New `ObjectId`s and UUIDs keep their BSON types, and foreign keys are rewritten to match. Domain codes like `coverType` stay untouched. A dry-run shows what will change before anything is inserted.
+- **✎ Edit and delete documents.** Right-click a row (or use ✎ / 🗑) to edit the full document as Extended JSON, with suggestions for the fields this collection usually has and their codes, or to delete it. Blocked on read-only connections.
+- **🐳 Finds your local Docker MongoDB.** *New connection → Scan local Docker* finds MongoDB containers (Docker Desktop, Colima, OrbStack, Podman…) and common ports, reads the credentials they were started with and checks the login.
 - **🔒 Safe on production.** Connection strings live only in your browser. PROD connections are read-only, **enforced by the server**, so nobody writes to prod by accident.
 - **🤖 Your relations, explained to AI.** The built-in MCP server gives Claude, Cursor and other assistants your documented schema and links, so they write correct queries for your data.
 
@@ -283,6 +285,7 @@ docker run -d --name litemongo -p 127.0.0.1:3001:3001 --read-only \
 | `CLIENT_DIST` | `client/dist` | Alternative path to the built frontend |
 | `MONGO_CLIENT_IDLE_TTL_MS` | `300000` | Idle time after which a connection pool is closed (5 min) |
 | `MONGO_MAX_CLIENTS` | `32` | Max number of simultaneously cached MongoDB clients |
+| `DOCKER_SCAN` | on | `false` disables the local Docker / port scan (it only answers requests from localhost anyway) |
 | `LITEMONGO_DESKTOP_PORT` | `38017` | Port of the embedded server in the desktop (Electron) app |
 
 `X-Mongo-URI` headers are never logged.

@@ -19,6 +19,7 @@ import {
   type ConnectionProfile,
   type EnvKind,
 } from '../store/useConnectionStore';
+import { DockerScan, type ScanPick } from './DockerScan';
 import { Button, ErrorBox, Field, inputClass, Modal } from './ui';
 
 type Mode = 'params' | 'uri';
@@ -65,6 +66,23 @@ export function ConnectionDialog({
     test.reset();
   };
 
+  /** Fill the form from a Docker / port scan hit. */
+  const applyScan = (pick: ScanPick) => {
+    setParams({
+      ...withParamDefaults(DEFAULT_PARAMS),
+      host: pick.host,
+      port: pick.port,
+      username: pick.username,
+      password: pick.password,
+      authSource: pick.authSource,
+      database: pick.database,
+      directConnection: pick.directConnection ? 'true' : '',
+    });
+    setDraft((d) => ({ ...d, name: d.name.trim() ? d.name : pick.name }));
+    setMode('params');
+    test.reset();
+  };
+
   const uriOk = mode === 'params' ? params.host.trim() !== '' : /^mongodb(\+srv)?:\/\//i.test(draft.uri.trim());
   const valid = draft.name.trim() !== '' && uriOk;
   const locked = isLockedEnv(draft.env);
@@ -106,6 +124,8 @@ export function ConnectionDialog({
           if (valid) save();
         }}
       >
+        <DockerScan onPick={applyScan} />
+
         <Field label="Name">
           <input
             className={inputClass}

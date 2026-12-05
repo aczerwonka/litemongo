@@ -201,4 +201,30 @@ describe('backend against local MongoDB', { skip: !uri && 'MONGO_TEST_URI not se
     assert.equal(again.json().result.failed, 6);
     assert.match(again.json().result.collections.policies.errors[0], /^Duplicate key/);
   });
+  it('edits and deletes documents by _id, keeping BSON types', async () => {
+    const coll = direct.db(scratchDb).collection('edit_me');
+    const { insertedIds } = await coll.insertMany([{ n: 1, label: 'a' }, { n: 2 }, { n: 3 }]);
+    const id = EJSON.serialize(insertedIds[0], { relaxed: false });
+    const post = (url: string, payload: object, readOnly = false) =>
+      app.inject({ method: 'POST', url, headers: headers(readOnly), payload: { db: scratchDb, collection: 'edit_me', ...payload } });
+
+    const got = await post('/api/document/get', { id }, true);
+    assert.equal(got.statusCode, 200, got.body);
+    assert.deepEqual(got.json().document.n, { $numberInt: '1' });
+
+    const changed = await post('/api/document/update', { id, document: { _id: id, n: 10, price: { $numberDecimal: '9.99' } } });
+    assert.equal(changed.statusCode, 200, changed.body);
+    const stored = (await coll.findOne({ _id: insertedIds[0] })) as Document;
+    assert.equal(stored.n, 10);
+    assert.equal(stored.label, undefined); // replace, not merge
+    assert.equal(stored.price._bsontype, 'Decimal128');
+
+    const otherId = await post('/api/document/update', { id, document: { _id: { $oid: '673400000000000000000009' } } });
+    assert.equal(otherId.statusCode, 400);
+
+    const ids = [insertedIds[1], insertedIds[2]].map((x) => EJSON.serialize(x, { relaxed: false }));
+    const del = await post('/api/document/delete', { ids });
+    assert.equal(del.json().deleted, 2);
+    assert.equal(await coll.countDocuments(), 1);
+  });
 });

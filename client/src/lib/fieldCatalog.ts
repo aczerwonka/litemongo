@@ -17,9 +17,11 @@ export interface SampledCatalog {
   fields: FieldMap;
   /** Dotted path -> code-like values seen in the sample, most frequent first. */
   values: Record<string, string[]>;
+  /** Dotted path -> share (0..1) of parent objects in the sample that carry the field. */
+  coverage: Record<string, number>;
 }
 
-const EMPTY: SampledCatalog = { fields: {}, values: {} };
+const EMPTY: SampledCatalog = { fields: {}, values: {}, coverage: {} };
 const cache = new Map<string, Promise<SampledCatalog>>();
 const resolved = new Map<string, SampledCatalog>();
 
@@ -33,7 +35,9 @@ export function sampledCatalog(conn: ConnectionContext, db: string, collection: 
     entry = api
       .sample(conn, { db, collection, ...SAMPLE_DEFAULTS })
       .then((res) => {
-        const catalog = { fields: inferFields(res.documents).fields, values: sampleValues(res.documents) };
+        const inferred = inferFields(res.documents);
+        const coverage = Object.fromEntries(Object.entries(inferred.coverage).map(([path, share]) => [path.replace(/\[\]/g, ''), share]));
+        const catalog = { fields: inferred.fields, values: sampleValues(res.documents), coverage };
         resolved.set(key, catalog);
         return catalog;
       })

@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import type { ConnectionContext } from '../lib/api';
-import { collectionNames, knownValues, peekSampledFields, sampledFields } from '../lib/fieldCatalog';
+import { collectionNames, knownValues, peekSampledCatalog, peekSampledFields, sampledFields } from '../lib/fieldCatalog';
 import { monaco } from '../lib/monaco';
 import {
   analyzeScript,
@@ -14,7 +14,7 @@ import {
   type Suggestion,
 } from '../lib/mqlCompletion';
 import { fieldMapOf, mergeFields, type FieldMap } from '../lib/schema';
-import { analyzeCursor } from '../lib/queryContext';
+import { analyzeCursor, keysAround } from '../lib/queryContext';
 import { describeType, exprStartBefore, referencedCollections, ScriptTyper, type ScriptType } from '../lib/scriptTypes';
 import { KEYWORDS, MEMBERS, NAMESPACES, STATEMENTS, type JsKind, type JsMember } from '../lib/jsCatalog';
 import { useWorkspaceStore } from '../store/useWorkspaceStore';
@@ -34,7 +34,8 @@ import { useWorkspaceStore } from '../store/useWorkspaceStore';
  * registered and each editor model is mapped to its context.
  */
 
-export type EditorKind = 'filter' | 'projection' | 'sort' | 'script';
+/** `document`: a whole document being edited (fields it usually has, value templates). */
+export type EditorKind = 'filter' | 'projection' | 'sort' | 'script' | 'document';
 
 export interface CompletionContext {
   /** Collection of a query editor (scripts name their collections themselves). */
@@ -64,6 +65,7 @@ export function flattenSchema(coreFields: unknown): SchemaField[] {
         ...(typeof d.description === 'string' ? { description: d.description } : {}),
         ...(enumValues ? { enum: enumValues } : {}),
         isArray: d.type === 'array',
+        ...(isRecord(d.items) && Object.keys(d.items).length > 0 ? { hasItems: true } : {}),
       });
       if (isRecord(d.items)) walk(d.items, path);
       if (isRecord(d.fields)) walk(d.fields, path);
@@ -94,9 +96,12 @@ async function fieldsFor(ctx: CompletionContext, collection: string | null, wait
   if (!ctx.conn || !ctx.db) return list;
   // Values seen in the data (sample, or a deep scan of chosen fields).
   const values = knownValues(ctx.conn, ctx.db, collection);
+  const coverage = peekSampledCatalog(ctx.conn, ctx.db, collection)?.coverage ?? {};
   return list.map((f) => {
-    const seen = values[f.path.join('.')];
-    return seen?.length ? { ...f, values: seen } : f;
+    const key = f.path.join('.');
+    const seen = values[key];
+    const share = coverage[key];
+    return { ...f, ...(seen?.length ? { values: seen } : {}), ...(share !== undefined ? { coverage: share } : {}) };
   });
 }
 
@@ -434,14 +439,34 @@ async function provideHover(model: monaco.editor.ITextModel, position: monaco.Po
   };
 }
 
-async function provide(model: monaco.editor.ITextModel, position: monaco.Position): Promise<monaco.languages.CompletionList | undefined> {
+async function provide(
+  model: monaco.editor.ITextModel,
+  position: monaco.Position,
+  trigger?: monaco.languages.CompletionContext,
+): Promise<monaco.languages.CompletionList | undefined> {
   const ctx = contexts.get(model.uri.toString());
   if (!ctx) return undefined;
+  // Document editor: `,` / `:` / `{` / `[` must not pop a list that Enter would accept instead of a new line.
+  if (
+    ctx.kind === 'document' &&
+    trigger?.triggerKind === monaco.languages.CompletionTriggerKind.TriggerCharacter &&
+    trigger.triggerCharacter !== '"'
+  ) {
+    return undefined;
+  }
   if (ctx.kind === 'script') return provideScript(ctx, model, position);
   if (!ctx.collection) return undefined;
   const fields = await fieldsFor(ctx, ctx.collection, true);
   const before = model.getValueInRange({ startLineNumber: 1, startColumn: 1, endLineNumber: position.lineNumber, endColumn: position.column });
-  const res = complete(ctx.kind as QueryKind, before, fields, { js: false });
+  let present: Set<string> | undefined;
+  if (ctx.kind === 'document') {
+    // Leave out the token being typed (and its auto-closed quote) so quotes pair up.
+    const cur = analyzeCursor(before);
+    let after = model.getValue().slice(model.getOffsetAt(position));
+    if (cur.quote && after.startsWith(cur.quote)) after = after.slice(1);
+    present = keysAround(before.slice(0, before.length - cur.partial.length - (cur.quote ? 1 : 0)), after);
+  }
+  const res = complete(ctx.kind as QueryKind, before, fields, { js: false }, present);
   return { suggestions: toItems(res.suggestions, model, position, res.partial, res.quote) };
 }
 
@@ -450,7 +475,7 @@ function ensureRegistered(language: 'json' | 'javascript'): void {
   registered.add(language);
   monaco.languages.registerCompletionItemProvider(language, {
     triggerCharacters: ['"', "'", '$', '.', ':', '{', '[', ',', '('],
-    provideCompletionItems: (model, position) => provide(model, position),
+    provideCompletionItems: (model, position, context) => provide(model, position, context),
   });
   if (language === 'javascript') monaco.languages.registerHoverProvider('javascript', { provideHover: (model, position) => provideHover(model, position) });
 }

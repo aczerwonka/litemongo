@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { classify } from '../lib/ejson';
 import { useBadges } from '../store/useViewPrefsStore';
 import { badgeFieldFor } from '../store/useWorkspaceStore';
 import type { CollectionSchema, EjsonDoc, MasterDetailNode, RelationLevel } from '../types';
+import { DocActionsContext } from './DocumentActions';
 import { relationBadge } from './Grid';
 import { Dropdown } from './ui';
 import { CodeBadge, Compact, Scalar } from './values';
@@ -378,6 +379,7 @@ function resolveSteps(
 }
 
 export function RoboTree({ collection, docs, nodes, schemas, levels, selection, onSelectionChange }: RoboTreeProps) {
+  const docActions = useContext(DocActionsContext);
   const badgeField = useMemo(() => relationBadge(collection, schemas, [], docs[0]), [collection, schemas, docs]);
   const initial = () => new Set(docs.length <= 5 ? docs.map((_, i) => `r${i}`) : []);
   const [expanded, setExpanded] = useState<Set<string>>(initial);
@@ -621,6 +623,15 @@ export function RoboTree({ collection, docs, nodes, schemas, levels, selection, 
                 aria-expanded={row.expandable ? isOpen : undefined}
                 aria-selected={isCursor}
                 data-tree-row={row.id}
+                onContextMenu={
+                  docActions && row.rootIndex !== undefined
+                    ? (e) => {
+                        e.preventDefault();
+                        setCursor(row.id);
+                        docActions.openMenu(row.rootIndex as number, e.clientX, e.clientY);
+                      }
+                    : undefined
+                }
                 onClick={() => {
                   setCursor(row.id);
                   if (row.expandable) toggle(row);

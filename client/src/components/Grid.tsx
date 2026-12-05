@@ -6,7 +6,7 @@ import {
   type ColumnDef,
   type SortingState,
 } from '@tanstack/react-table';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { classify } from '../lib/ejson';
 import { fieldMapAt, orderFields } from '../lib/schema';
 import { arrangeColumns, columnsKey, moveColumn, useColumnsControl } from '../store/useColumnPrefs';
@@ -15,6 +15,7 @@ import { useBadges } from '../store/useViewPrefsStore';
 import { badgeFieldFor, useWorkspaceStore, type BadgeTarget } from '../store/useWorkspaceStore';
 import type { CollectionSchema, EjsonDoc, MasterDetailNode, RelationLevel } from '../types';
 import { DistinctButton, type DistinctScan } from './DistinctPopover';
+import { DocActionsContext } from './DocumentActions';
 import { DocTree } from './DocTree';
 import { ColumnMenu } from './ColumnMenu';
 import { CodeBadge, Compact, compareEjson } from './values';
@@ -217,6 +218,8 @@ export function Grid({
     onSelectionChange(next);
   };
 
+  const docActions = useContext(DocActionsContext);
+
   const columns = useMemo<ColumnDef<GridRow>[]>(() => {
     const cols: ColumnDef<GridRow>[] = [];
     if (selection && onSelectionChange) {
@@ -233,18 +236,50 @@ export function Grid({
           />
         ),
         cell: ({ row }) => (
-          <input
-            type="checkbox"
-            aria-label="Select row"
-            checked={selection.has(row.original.index)}
-            onClick={(e) => e.stopPropagation()}
-            onChange={() => {
-              const next = new Set(selection);
-              if (next.has(row.original.index)) next.delete(row.original.index);
-              else next.add(row.original.index);
-              onSelectionChange(next);
-            }}
-          />
+          <span className="inline-flex items-center gap-1 whitespace-nowrap">
+            <input
+              type="checkbox"
+              aria-label="Select row"
+              checked={selection.has(row.original.index)}
+              onClick={(e) => e.stopPropagation()}
+              onChange={() => {
+                const next = new Set(selection);
+                if (next.has(row.original.index)) next.delete(row.original.index);
+                else next.add(row.original.index);
+                onSelectionChange(next);
+              }}
+            />
+            {docActions && (
+              <>
+                <button
+                  type="button"
+                  aria-label="Edit document"
+                  title={docActions.blocked ?? 'Edit document'}
+                  disabled={!!docActions.blocked}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    docActions.edit(row.original.index);
+                  }}
+                  className="rounded px-0.5 text-zinc-500 hover:bg-zinc-700 hover:text-zinc-100 disabled:opacity-30"
+                >
+                  ✎
+                </button>
+                <button
+                  type="button"
+                  aria-label="Delete document"
+                  title={docActions.blocked ?? 'Delete document'}
+                  disabled={!!docActions.blocked}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    docActions.remove(row.original.index);
+                  }}
+                  className="rounded px-0.5 text-zinc-500 hover:bg-red-900 hover:text-red-100 disabled:opacity-30"
+                >
+                  🗑
+                </button>
+              </>
+            )}
+          </span>
         ),
       });
     }
@@ -342,6 +377,7 @@ export function Grid({
   }, [
     selection,
     onSelectionChange,
+    docActions,
     rows,
     showBadge,
     badgesOn,
@@ -538,6 +574,15 @@ export function Grid({
                 <tr
                   data-row={index}
                   aria-selected={isActive}
+                  onContextMenu={
+                    docActions && selection
+                      ? (e) => {
+                          e.preventDefault();
+                          onActive(index);
+                          docActions.openMenu(index, e.clientX, e.clientY);
+                        }
+                      : undefined
+                  }
                   onClick={() => {
                     onActive(index);
                     if (inlineTree) toggleExpanded(index);

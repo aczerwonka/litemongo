@@ -127,6 +127,48 @@ export function analyzeCursor(text: string): CursorContext {
   return { position, keys, partial, quote };
 }
 
+/**
+ * Keys of the object the cursor is in, both before and after the cursor
+ * (whole-document editor: do not offer fields the object already has).
+ */
+export function keysAround(before: string, after: string): Set<string> {
+  const keys = new Set<string>();
+  // Before: walk back to the opening `{` of the current object.
+  const scan = (text: string, forward: boolean) => {
+    let depth = 0;
+    const n = text.length;
+    for (let k = 0; k < n; k++) {
+      const i = forward ? k : n - 1 - k;
+      const ch = text[i] as string;
+      if (ch === '"' || ch === "'") {
+        // Find the other end of the string.
+        let j = i + (forward ? 1 : -1);
+        while (j >= 0 && j < n && !(text[j] === ch && text[j - 1] !== '\\')) j += forward ? 1 : -1;
+        if (j < 0 || j >= n) return;
+        const [a, b] = forward ? [i, j] : [j, i];
+        if (depth === 0) {
+          const rest = text.slice(b + 1);
+          if (/^\s*:/.test(rest)) keys.add(text.slice(a + 1, b));
+        }
+        k += Math.abs(j - i);
+        continue;
+      }
+      if (ch === '{' || ch === '[') {
+        if (forward) depth++;
+        else if (depth === 0) return;
+        else depth--;
+      } else if (ch === '}' || ch === ']') {
+        if (!forward) depth++;
+        else if (depth === 0) return;
+        else depth--;
+      }
+    }
+  };
+  scan(before, false);
+  scan(after, true);
+  return keys;
+}
+
 const LOGICAL = new Set(['$and', '$or', '$nor']);
 
 export interface FieldContext {

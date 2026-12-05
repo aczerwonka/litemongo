@@ -8,6 +8,8 @@ import { closeAllClients, poolStats, redactUri } from './db/connection.js';
 import { HttpError } from './lib/http.js';
 import { mcpRoutes } from './mcp/mcpServer.js';
 import { isForceReadOnly } from './middleware/readOnly.js';
+import { dockerRoutes } from './routes/docker.js';
+import { documentRoutes } from './routes/document.js';
 import { queryRoutes } from './routes/query.js';
 import { recipeRoutes } from './routes/recipe.js';
 import { shellRoutes } from './routes/shell.js';
@@ -60,6 +62,8 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
   await app.register(recipeRoutes);
   await app.register(transferRoutes);
   await app.register(shellRoutes);
+  await app.register(documentRoutes);
+  await app.register(dockerRoutes);
   await app.register(mcpRoutes);
 
   // Serve the compiled React app from the same origin/port when it exists.

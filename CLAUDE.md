@@ -60,6 +60,10 @@ LiteMongo is a fast, lightweight, web-based MongoDB client and developer workben
 * **Environment tiers:** PROD / CLIENT (red, always read-only, lock cannot be opened), TEST (orange), DEV / LOCAL (green).
 * **Free-query (script) mode:** mongosh-style scripts run in a Web Worker in the browser (`client/src/lib/shell/worker.ts`, sync XHR); the server never evaluates user code, it only executes single operations via `/api/shell/op`.
 
+### A2b. Document Edit/Delete & Local Docker Discovery
+* **Edit / delete** (`client/src/components/DocumentActions.tsx`): select rows in a query tab → ✎ Edit (one doc, full doc re-fetched by `_id`, saved with `replaceOne`; `_id` immutable) or 🗑 Delete N (`deleteMany` by `_id $in`, confirm dialog). Disabled on read-only connections; server guards with `requireWritable`.
+* **Docker scan** (`server/src/lib/dockerScan.ts`, `client/src/components/DockerScan.tsx`): New-connection dialog finds MongoDB via Docker-compatible sockets (Docker Desktop, Colima, OrbStack, Rancher, Podman, DOCKER_HOST), `docker`/`podman` CLI fallback, and a localhost port probe; reads credentials from mongo image env (official, Bitnami, community/Atlas local) and from `mongodb://` URIs in other containers' env; verifies each with hello + login. Returns credentials only to a loopback client; nothing is stored.
+
 ### A3. Fetch Recipes (Templates) Mode
 * **Recipe tab mode** (`client/src/components/RecipeWorkspace.tsx`): parameterised multi-step fetch plans — built-in templates in `client/src/lib/recipeTemplates.ts`, user recipes saved in `litemongo.config.json` (`recipes`).
 * **Per-step fetch algorithm** (`server/src/db/recipeRunner.ts`, `POST /api/recipe/run`, find() only): `in` (one `$in`), `batched` (`$in` packets of `batchSize`, `concurrency` in flight), `nested-loop` (one query per parent with own sort/limit, `{{parent.path}}` placeholders). `{{param}}` placeholders are filled in raw EJSON before parsing; empty optional params drop their filter key.
@@ -144,6 +148,8 @@ litemongo/
 │   │   │   ├── query.ts            # Find, projection, distinct values & index list endpoints
 │   │   │   ├── transfer.ts         # EJSON clipboard bundle export, dry-run & paste endpoints
 │   │   │   ├── recipe.ts           # POST /api/recipe/run (read-only)
+│   │   │   ├── document.ts         # /api/document/get|update|delete by _id (update/delete RO-guarded)
+│   │   │   ├── docker.ts           # /api/docker/scan: localhost-only (loopback IP + Host), DOCKER_SCAN=false disables
 │   │   │   └── shell.ts            # Script-mode ops (/api/shell/op): one driver call per db.coll.method(); writes RO-guarded
 │   │   └── middleware/
 │   │       └── readOnly.ts         # Blocks mutations when X-Read-Only or FORCE_READ_ONLY is active
