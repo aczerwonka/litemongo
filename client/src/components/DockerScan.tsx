@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api, type ScanCandidate } from '../lib/api';
 import { Button, ErrorBox } from './ui';
+import { HelpTip } from './Help';
 
 export interface ScanPick {
   name: string;
@@ -40,6 +41,7 @@ export function DockerScan({ onPick }: { onPick: (pick: ScanPick) => void }) {
         <Button className="shrink-0 whitespace-nowrap" onClick={() => scan.mutate()} disabled={scan.isPending} title="Find MongoDB containers and ports on this machine and read their credentials">
           {scan.isPending ? 'Scanning…' : scan.data ? '↻ Scan again' : '🐳 Scan local Docker'}
         </Button>
+        <HelpTip id="docker-scan" />
         <span className="text-xs text-zinc-500">
           {scan.data
             ? `${scan.data.candidates.length} MongoDB found in ${scan.data.ms} ms`

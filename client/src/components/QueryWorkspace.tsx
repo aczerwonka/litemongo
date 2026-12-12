@@ -10,11 +10,13 @@ import { DeleteDocuments, DocActionsContext, DocumentEditor, RowMenu, type DocAc
 import { useLive } from '../store/useSessionStore';
 import { connect } from '../lib/connections';
 import { useTabStore, type QueryTab, type ViewMode } from '../store/useTabStore';
-import { badgesOn } from '../store/useViewPrefsStore';
 import { useUiStore } from '../store/useUiStore';
 import { useSchemas } from '../store/useWorkspaceStore';
 import type { RelationLevel } from '../types';
-import { BadgeToggle, DataViewer } from './DataViewer';
+import { CollectionPicker } from './CollectionPicker';
+import { DataViewer } from './DataViewer';
+import { HelpTip } from './Help';
+import type { HelpId } from '../lib/help';
 import { IndexDrawer } from './IndexDrawer';
 import { ValueScanDrawer } from './ValueScanDrawer';
 import { useTransferModal } from './ImportExportModal';
@@ -65,11 +67,7 @@ function TabPane({ tab, active }: { tab: QueryTab; active: boolean }) {
   if (tab.mode === 'script') return <ScriptWorkspace tab={tab} active={active} />;
   if (tab.mode === 'recipe') return <RecipeWorkspace tab={tab} active={active} />;
   if (!tab.collection) {
-    return (
-      <Empty tab={tab} script>
-        Pick a collection on the left, apply a saved query preset, or write a free query.
-      </Empty>
-    );
+    return <NewTab tab={tab} profile={profile} />;
   }
   // Re-mounted when the tab is pointed at another collection / database.
   return <Workspace key={`${tab.db}/${tab.collection}`} tab={tab} active={active} />;
@@ -96,27 +94,57 @@ function Disconnected({ profile }: { profile: ConnectionProfile }) {
   );
 }
 
-function Empty({ tab, children, script = false }: { tab: QueryTab; children: React.ReactNode; script?: boolean }) {
-  const updateTab = useTabStore((s) => s.updateTab);
+function Empty({ tab, children }: { tab: QueryTab; children: React.ReactNode }) {
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-4 text-sm text-zinc-500">
       <p>{children}</p>
       <div className="flex items-center gap-2">
         <ViewPicker tab={tab} />
-        {script && (
-          <Button onClick={() => updateTab(tab.id, { mode: 'script' })} title="mongosh-style script: db.policies.find(…), print(…)">
-            › Free query (script)
-          </Button>
-        )}
-        {script && (
-          <Button onClick={() => updateTab(tab.id, { mode: 'recipe' })} title="Ready-made multi-step fetch templates: dossier, board, query trace">
-            ⚗ Recipes
-          </Button>
-        )}
+        <HelpTip id="saved-views" />
       </div>
     </div>
   );
 }
+
+/** A fresh tab: open a collection by name, a saved view, a script or a recipe. */
+function NewTab({ tab, profile }: { tab: QueryTab; profile: ConnectionProfile }) {
+  const updateTab = useTabStore((s) => s.updateTab);
+  const section = 'flex flex-col gap-2';
+  const heading = 'flex items-center gap-1.5 text-xs font-semibold tracking-wide text-zinc-500 uppercase';
+  return (
+    <div className="flex flex-1 flex-col items-center overflow-auto px-4 pt-[12vh] pb-8 text-sm text-zinc-400">
+      <div className="flex w-[28rem] max-w-full flex-col gap-6">
+        <section className={section}>
+          <h2 className={heading}>
+            Open a collection <HelpTip id="new-tab" />
+          </h2>
+          <CollectionPicker tab={tab} profile={profile} />
+        </section>
+        <section className={section}>
+          <h2 className={heading}>
+            Saved view <HelpTip id="saved-views" />
+          </h2>
+          <ViewPicker tab={tab} />
+        </section>
+        <section className={section}>
+          <h2 className={heading}>Something else</h2>
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={() => updateTab(tab.id, { mode: 'script' })} title="mongosh-style script: db.policies.find(…), print(…)">
+              › Script
+            </Button>
+            <HelpTip id="script" className="self-center" />
+            <Button onClick={() => updateTab(tab.id, { mode: 'recipe' })} title="Ready-made multi-step fetch templates: dossier, board, query trace">
+              ⚗ Recipe
+            </Button>
+            <HelpTip id="recipe" className="self-center" />
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}
+
+const VIEW_HELP: Record<ViewMode, HelpId> = { table: 'view-table', nested: 'view-master-detail', stack: 'view-nested', tree: 'view-tree' };
 
 const VIEW_MODES: { mode: ViewMode; label: string; title: string }[] = [
   { mode: 'table', label: 'Table', title: 'Flat table of top-level fields' },
@@ -145,10 +173,17 @@ function Workspace({ tab, active }: { tab: QueryTab; active: boolean }) {
   const closeMenu = useCallback(() => setMenu(null), []);
   const resultsRef = useRef<HTMLDivElement>(null);
   const editorsHeight = usePaneSize('query.editors', 128);
+  // Open until the first run, then folded into one summary line unless the user opened them.
+  const editorsOpen = tab.editorsOpen ?? !tab.lastRun;
 
   useEffect(() => setSelection(new Set()), [result.data]);
 
   const set = (patch: Partial<QueryTab>) => updateTab(tab.id, patch);
+  /** Show the editors (if folded) and put the cursor in the filter. */
+  const openEditors = () => {
+    if (!editorsOpen) set({ editorsOpen: true });
+    setTimeout(() => focusEditor(`${tab.id}/filter.json`), editorsOpen ? 0 : 150);
+  };
 
   /** Execute the query; `override` carries tab changes made in the same tick (e.g. new links). */
   const run = (override: Partial<QueryTab> = {}) => {
@@ -275,7 +310,7 @@ function Workspace({ tab, active }: { tab: QueryTab; active: boolean }) {
       if (canCopy) void copy();
     },
     'alt+KeyP': () => openTransfer({ mode: 'paste' }),
-    'alt+KeyF': () => focusEditor(`${tab.id}/filter.json`),
+    'alt+KeyF': () => openEditors(),
     'alt+KeyG': () => (resultsRef.current?.querySelector<HTMLElement>('[data-grid]') ?? resultsRef.current)?.focus(),
   }, active);
 
@@ -291,7 +326,7 @@ function Workspace({ tab, active }: { tab: QueryTab; active: boolean }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 p-3">
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2" data-help="query-bar">
         <ModeSwitch tab={tab} />
         <span className="font-mono text-sm text-zinc-300">
           {tab.db}.<span className="text-zinc-50">{tab.collection}</span>
@@ -321,21 +356,60 @@ function Workspace({ tab, active }: { tab: QueryTab; active: boolean }) {
         <Button variant="primary" onClick={() => run()} disabled={result.isFetching} title="Run (Ctrl/Cmd+Enter)">
           {result.isFetching ? 'Running…' : '▶ Run'}
         </Button>
+        <HelpTip id="query" />
       </div>
 
-      <div className="grid shrink-0 grid-cols-[2fr_1fr_1fr] gap-2" style={{ height: editorsHeight }}>
-        <JsonEditor path={`${tab.id}/filter.json`} label="Filter" value={tab.filter} onChange={(filter) => set({ filter })} onRun={run} completion={{ collection: tab.collection, kind: 'filter', conn, db: indexDb }} />
-        <JsonEditor path={`${tab.id}/projection.json`} label="Projection" value={tab.projection} onChange={(projection) => set({ projection })} onRun={run} completion={{ collection: tab.collection, kind: 'projection', conn, db: indexDb }} />
-        <JsonEditor path={`${tab.id}/sort.json`} label="Sort" value={tab.sort} onChange={(sort) => set({ sort })} onRun={run} completion={{ collection: tab.collection, kind: 'sort', conn, db: indexDb }} />
-      </div>
-      <Splitter sizeKey="query.editors" size={editorsHeight} min={64} label="Resize query editors" />
+      {editorsOpen ? (
+        <>
+          <div className="relative grid shrink-0 grid-cols-[2fr_1fr_1fr] gap-2" style={{ height: editorsHeight }} data-help="query-editors">
+            <JsonEditor path={`${tab.id}/filter.json`} label="Filter" value={tab.filter} onChange={(filter) => set({ filter })} onRun={run} completion={{ collection: tab.collection, kind: 'filter', conn, db: indexDb }} />
+            <JsonEditor path={`${tab.id}/projection.json`} label="Projection" value={tab.projection} onChange={(projection) => set({ projection })} onRun={run} completion={{ collection: tab.collection, kind: 'projection', conn, db: indexDb }} />
+            <JsonEditor path={`${tab.id}/sort.json`} label="Sort" value={tab.sort} onChange={(sort) => set({ sort })} onRun={run} completion={{ collection: tab.collection, kind: 'sort', conn, db: indexDb }} />
+            <button
+              type="button"
+              onClick={() => set({ editorsOpen: false })}
+              title="Fold the editors into one line"
+              className="absolute top-0.5 right-1 rounded px-1.5 text-xs text-zinc-500 hover:bg-zinc-800 hover:text-zinc-100"
+            >
+              Fold ▴
+            </button>
+          </div>
+          <Splitter sizeKey="query.editors" size={editorsHeight} min={64} label="Resize query editors" />
+        </>
+      ) : (
+        <button
+          type="button"
+          onClick={() => openEditors()}
+          data-help="query-editors"
+          title="Edit the query (Alt+F)"
+          className="flex shrink-0 items-center gap-4 rounded border border-zinc-800 px-2.5 py-1.5 text-left font-mono text-xs text-zinc-200 hover:border-zinc-600"
+        >
+          {(
+            [
+              ['filter', tab.filter],
+              ['projection', tab.projection],
+              ['sort', tab.sort],
+            ] as const
+          ).map(([label, text]) => {
+            const flat = text.replace(/\s+/g, ' ').trim();
+            const empty = flat === '' || flat === '{}';
+            return (
+              <span key={label} className={`min-w-0 truncate ${empty ? 'text-zinc-600' : ''}`}>
+                <span className="mr-1.5 font-sans text-zinc-500">{label}</span>
+                {empty ? '{}' : flat}
+              </span>
+            );
+          })}
+          <span className="ml-auto shrink-0 font-sans text-zinc-400">Edit ▾</span>
+        </button>
+      )}
 
       <RelationBar tab={tab} active={active} profile={profile} db={indexDb} onChange={changeLinks} />
 
       {parseError && <ErrorBox error={parseError} />}
       {result.isError && <ErrorBox error={result.error} />}
 
-      <div className="flex flex-wrap items-center gap-2 text-sm">
+      <div className="flex flex-wrap items-center gap-2 text-sm" data-help="results-bar">
         <div className="flex overflow-hidden rounded border border-zinc-700" title="Switch view (Alt+V)">
           {VIEW_MODES.map(({ mode, label, title }) => (
             <button
@@ -350,10 +424,7 @@ function Workspace({ tab, active }: { tab: QueryTab; active: boolean }) {
             </button>
           ))}
         </div>
-        <BadgeToggle
-          on={badgesOn(tab, tab.viewMode)}
-          onChange={(on) => set({ badges: { ...tab.badges, [tab.viewMode]: on } })}
-        />
+        <HelpTip id={VIEW_HELP[tab.viewMode]} />
         {data && (
           <span className="text-zinc-400">
             {data.docs.length} document{data.docs.length === 1 ? '' : 's'}
@@ -366,6 +437,7 @@ function Workspace({ tab, active }: { tab: QueryTab; active: boolean }) {
         <div className="ml-auto flex gap-2">
           {data && data.docs.length > 0 && (
             <>
+              <HelpTip id="edit-delete" className="self-center" />
               <Button
                 onClick={() => setEditing({ id: selectedIds[0] })}
                 disabled={selection.size !== 1 || !!writeBlock}
@@ -383,6 +455,7 @@ function Workspace({ tab, active }: { tab: QueryTab; active: boolean }) {
               </Button>
             </>
           )}
+          <HelpTip id="copy-paste" className="self-center" />
           <Button onClick={copy} disabled={!canCopy} title="Copy as EJSON bundle (Alt+C)">
             {copying ? 'Copying…' : selection.size > 0 ? `⧉ Copy ${selection.size} selected` : '⧉ Copy all as EJSON'}
           </Button>
@@ -392,7 +465,7 @@ function Workspace({ tab, active }: { tab: QueryTab; active: boolean }) {
         </div>
       </div>
 
-      <div ref={resultsRef} tabIndex={-1} className="min-h-0 flex-1 overflow-hidden rounded border border-zinc-800 outline-none">
+      <div ref={resultsRef} tabIndex={-1} data-help="results" className="min-h-0 flex-1 overflow-hidden rounded border border-zinc-800 outline-none">
         {!tab.lastRun && !data && (
           <div className="p-4 text-sm text-zinc-500">Press Run (Ctrl/Cmd+Enter) to execute the query.</div>
         )}
@@ -412,7 +485,6 @@ function Workspace({ tab, active }: { tab: QueryTab; active: boolean }) {
             onHiddenSectionsChange={(hiddenSections) => set({ hiddenSections })}
             shownSections={tab.shownSections ?? []}
             onShownSectionsChange={(shownSections) => set({ shownSections })}
-            badges={badgesOn(tab, tab.viewMode)}
             nestedUnfold={tab.nestedUnfold ?? null}
             onNestedUnfoldChange={(nestedUnfold) => set({ nestedUnfold })}
             nestedJson={tab.nestedJson ?? false}

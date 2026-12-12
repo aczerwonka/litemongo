@@ -5,6 +5,7 @@ import { parseQueryText, shellText } from '../lib/ejson';
 import type { EjsonDoc } from '../types';
 import { JsonEditor } from './JsonEditor';
 import { Button, ErrorBox, Modal, toast } from './ui';
+import { HelpTip } from './Help';
 
 /**
  * Row-level edit / delete for the root grid of a query tab. Provided by the
@@ -181,7 +182,7 @@ export function DocumentEditor({
       size="full"
       title={
         <span className="font-mono text-sm">
-          ✎ {db}.{collection} <span className="text-zinc-400">{shellText(id)}</span>
+          ✎ {db}.{collection} <span className="text-zinc-400">{shellText(id)}</span> <HelpTip id="edit-delete" />
         </span>
       }
       onClose={close}

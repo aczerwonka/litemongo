@@ -26,4 +26,7 @@ jsonDefaults.setModeConfiguration({ ...jsonDefaults.modeConfiguration, completio
 
 loader.config({ monaco });
 
+// Dev only: lets scripts/help-screens.mjs type example queries into the editors.
+if (import.meta.env.DEV) (window as unknown as { monaco: typeof monaco }).monaco = monaco;
+
 export { monaco };

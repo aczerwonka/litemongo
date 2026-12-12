@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ColumnsContext, type ColumnsControl } from '../store/useColumnPrefs';
 import type { ViewMode } from '../store/useTabStore';
-import { BadgesContext } from '../store/useViewPrefsStore';
 import type { CollectionSchema, ColumnPrefs, EjsonDoc, MasterDetailNode, RelationLevel } from '../types';
 import type { DistinctScan } from './DistinctPopover';
 import { Grid, rootSource, type GridRow } from './Grid';
@@ -28,8 +27,6 @@ export interface DataViewerProps {
   /** Embedded sub-document sections switched on (nested table; off by default). */
   shownSections?: string[];
   onShownSectionsChange?: (shown: string[]) => void;
-  /** `code` badges on in this view (per tab). */
-  badges: boolean;
   /** Nested table prefs of this tab: last "Unfold all" / "Fold all", JSON for rows without details. */
   nestedUnfold?: boolean | null;
   onNestedUnfoldChange?: (open: boolean) => void;
@@ -46,11 +43,9 @@ export function DataViewer(props: DataViewerProps) {
     return <div className="p-4 text-sm text-zinc-500">No documents matched.</div>;
   }
   return (
-    <BadgesContext.Provider value={props.badges}>
-      <ColumnsProvider columns={props.columns} onChange={props.onColumnsChange}>
-        <View {...props} />
-      </ColumnsProvider>
-    </BadgesContext.Provider>
+    <ColumnsProvider columns={props.columns} onChange={props.onColumnsChange}>
+      <View {...props} />
+    </ColumnsProvider>
   );
 }
 
@@ -69,23 +64,6 @@ function ColumnsProvider({ columns, onChange, children }: { columns: ColumnPrefs
     };
   }, [columns, onChange]);
   return <ColumnsContext.Provider value={control}>{children}</ColumnsContext.Provider>;
-}
-
-/** Show / hide `code` badges in the current view of one tab. */
-export function BadgeToggle({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
-  return (
-    <button
-      type="button"
-      aria-pressed={on}
-      onClick={() => onChange(!on)}
-      title={on ? 'Hide [code] badges in this view' : 'Show [code] badges in this view'}
-      className={`rounded border px-2 py-0.5 font-mono text-xs ${
-        on ? 'border-indigo-700 bg-indigo-950 text-indigo-200' : 'border-zinc-700 text-zinc-500 line-through hover:text-zinc-300'
-      }`}
-    >
-      [badges]
-    </button>
-  );
 }
 
 function View(props: DataViewerProps) {

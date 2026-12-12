@@ -32,7 +32,12 @@
             "HOME_SHIELD",
             "LIFE_TERM"
           ],
-          "description": "Insurance product line code"
+          "description": "Insurance product line code",
+          "codes": {
+            "MOTOR_COMP": "Comprehensive motor insurance",
+            "HOME_SHIELD": "Home & contents insurance",
+            "LIFE_TERM": "Term life insurance"
+          }
         },
         "status": {
           "type": "string",
@@ -41,7 +46,13 @@
             "PENDING",
             "LAPSED",
             "CANCELLED"
-          ]
+          ],
+          "codes": {
+            "ACTIVE": "Policy in force, premiums paid",
+            "PENDING": "Issued, waiting for first payment",
+            "LAPSED": "Ended after missed payments",
+            "CANCELLED": "Terminated by insurer or customer"
+          }
         },
         "effectiveDate": {
           "type": "Date"

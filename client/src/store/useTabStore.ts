@@ -42,16 +42,16 @@ export interface QueryTab {
   blueprintId: string | null;
   /** Working set of links for this tab; edited freely, optionally saved as a blueprint. */
   levels: RelationLevel[];
-  /** Detail sections (see `sectionId`) the user switched off in the master-detail views. */
+  /** Detail sections (see `sectionId`) the user switched off in the master-detail views / closed in the nested table. */
   hiddenSections?: string[];
-  /** Embedded sub-document sections (opt-in) the user switched on in the nested table. */
+  /** Opt-in sections switched on: embedded objects (master-detail), arrays and objects opened in the nested table. */
   shownSections?: string[];
-  /** `code` badges per view mode in this tab; missing = on. */
-  badges?: Partial<Record<ViewMode, boolean>>;
-  /** Nested table: "Unfold all" / "Fold all" last used in this tab; missing = automatic. */
+  /** Nested table: "Unfold all" / "Fold all" last used in this tab; missing = folded. */
   nestedUnfold?: boolean | null;
-  /** Nested table: rows without details unfold into their JSON document. */
+  /** Nested table: unfolded rows also show their JSON document. */
   nestedJson?: boolean;
+  /** Query mode: Filter / Projection / Sort editors open; missing = open until the first run. */
+  editorsOpen?: boolean;
   lastRun: RunSpec | null;
   /** Saved view this tab was loaded from / saved to. */
   presetId?: string | null;

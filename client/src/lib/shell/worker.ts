@@ -11,6 +11,7 @@
  * (numbers, Date, ObjectId, NumberDecimal, …) for the script; the final result is
  * converted back to canonical EJSON for the Tree / Table viewers.
  */
+import { connectionHeaders, type ConnectionContext } from '../connectionHeaders';
 import type { RunRequest, ShellResult, WorkerMessage } from './protocol';
 
 const scope = self as unknown as DedicatedWorkerGlobalScope & Record<string, unknown>;
@@ -19,7 +20,7 @@ const post = (msg: WorkerMessage) => scope.postMessage(msg);
 const PAGE = 5_000;
 const MAX_ITERATE = 50_000;
 
-let conn: { uri: string; readOnly: boolean } = { uri: '', readOnly: true };
+let conn: ConnectionContext = { uri: '', readOnly: true };
 
 // ---------------------------------------------------------------------------
 // BSON helper types (shell-style)
@@ -246,8 +247,7 @@ function call(dbName: string, collection: string | null, op: string, args: Recor
   const xhr = new XMLHttpRequest();
   xhr.open('POST', '/api/shell/op', false);
   xhr.setRequestHeader('Content-Type', 'application/json');
-  xhr.setRequestHeader('X-Mongo-URI', conn.uri);
-  xhr.setRequestHeader('X-Read-Only', conn.readOnly ? 'true' : 'false');
+  for (const [name, value] of Object.entries(connectionHeaders(conn))) xhr.setRequestHeader(name, value);
   try {
     xhr.send(JSON.stringify({ db: dbName, collection, op, args: toEjson(args) }));
   } catch {
@@ -584,7 +584,7 @@ function errorLine(err: unknown): number | undefined {
 scope.onmessage = (e: MessageEvent<RunRequest>) => {
   const req = e.data;
   if (req.type !== 'run') return;
-  conn = { uri: req.uri, readOnly: req.readOnly };
+  conn = { uri: req.uri, readOnly: req.readOnly, ...(req.sharedProfile ? { sharedProfile: req.sharedProfile } : {}) };
   scope.db = makeDb(req.db);
   const started = performance.now();
   try {

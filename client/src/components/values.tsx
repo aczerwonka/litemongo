@@ -1,6 +1,6 @@
 import { Fragment } from 'react';
 import { classify, shellText, sortKey, type ValueKind } from '../lib/ejson';
-import { useBadges } from '../store/useViewPrefsStore';
+import { codeMeaning, fieldDefAt } from '../lib/schema';
 import { badgeFieldFor } from '../store/useWorkspaceStore';
 import type { CollectionSchema } from '../types';
 
@@ -25,58 +25,54 @@ export const KIND_CLASS: Record<ValueKind, string> = {
   array: 'text-zinc-500',
 };
 
-export function Scalar({ value, typed = true }: { value: unknown; typed?: boolean }) {
+export function Scalar({ value, typed = true, meaning }: { value: unknown; typed?: boolean; meaning?: string | undefined }) {
   const c = classify(value);
   const text = typed ? shellText(value) : c.text;
   return (
-    <span className={KIND_CLASS[c.kind]} title={c.type}>
+    <span className={`${KIND_CLASS[c.kind]}${meaning ? ' underline decoration-zinc-600 decoration-dotted underline-offset-2' : ''}`} title={meaning ? `${text} — ${meaning}` : c.type}>
       {text}
     </span>
   );
 }
 
-/** A domain `code` badge, e.g. [COVER_COLLISION]. */
-export function CodeBadge({ value, title }: { value: unknown; title?: string }) {
-  if (!useBadges()) return null;
+/** A key value (e.g. COVER_COLLISION, POL-2026-0001) naming a row: quiet bold text. */
+export function KeyValue({ value, title }: { value: unknown; title?: string | undefined }) {
   const text = value === undefined ? '∅' : classify(value).text;
   return (
-    <span
-      className="rounded border border-indigo-700 bg-indigo-950 px-1 font-mono text-[11px] whitespace-nowrap text-indigo-200"
-      title={title}
-    >
-      [{text}]
+    <span className="font-mono font-semibold whitespace-nowrap text-zinc-100" title={title}>
+      {text}
     </span>
   );
 }
 
-export function Badges({ items, field, max = 6 }: { items: unknown[]; field: string; max?: number }) {
-  if (!useBadges()) return null;
-  const shown = items.slice(0, max);
+/** Comma-separated values with a muted "+N" for the rest. */
+export function KeyList({ values, title, max = 3 }: { values: unknown[]; title?: string | undefined; max?: number }) {
+  const shown = values.slice(0, max);
   return (
-    <span className="inline-flex flex-wrap gap-1 align-middle">
-      {shown.map((item, i) => (
-        <CodeBadge key={i} value={(item as Record<string, unknown> | null)?.[field]} title={field} />
-      ))}
-      {items.length > shown.length && <span className="text-xs text-zinc-500">+{items.length - shown.length}</span>}
+    <span className="whitespace-nowrap text-zinc-200" title={title}>
+      {shown.map((v) => (v === undefined ? '∅' : classify(v).text)).join(', ')}
+      {values.length > shown.length && <span className="text-zinc-500"> +{values.length - shown.length}</span>}
     </span>
   );
 }
 
 /** Compact one-line rendering for table cells and collapsed tree nodes. */
 export function Compact({ value, schema, path }: { value: unknown; schema: CollectionSchema | undefined; path: string[] }) {
-  const badges = useBadges();
   const c = classify(value);
   if (c.kind === 'array') {
     const items = value as unknown[];
-    const badge = badges ? badgeFieldFor(schema, path, items[0]) : undefined;
-    if (badge && items.length > 0) return <Badges items={items} field={badge} />;
+    const key = badgeFieldFor(schema, path, items[0]);
+    if (key && items.length > 0) {
+      const values = items.map((item) => (item as Record<string, unknown> | null)?.[key]);
+      return <KeyList values={values} title={withMeanings(key, values, fieldDefAt(schema, [...path, key]))} />;
+    }
     if (items.length > 0 && items.every((v) => !['object', 'array'].includes(classify(v).kind))) {
       return (
         <span className="text-zinc-400">
           [{items.slice(0, 4).map((v, i) => (
             <Fragment key={i}>
               {i > 0 && ', '}
-              <Scalar value={v} typed={false} />
+              <Scalar value={v} typed={false} meaning={codeMeaning(fieldDefAt(schema, path), v)} />
             </Fragment>
           ))}
           {items.length > 4 && `, … ${items.length - 4} more`}]
@@ -87,12 +83,38 @@ export function Compact({ value, schema, path }: { value: unknown; schema: Colle
   }
   if (c.kind === 'object') {
     const obj = value as Record<string, unknown>;
-    const badge = badges ? badgeFieldFor(schema, path, obj) : undefined;
-    if (badge && obj[badge] !== undefined) return <Badges items={[obj]} field={badge} />;
-    const keys = Object.keys(obj);
-    return <span className="text-zinc-500">{`{ ${keys.slice(0, 3).join(', ')}${keys.length > 3 ? ', …' : ''} }`}</span>;
+    const key = badgeFieldFor(schema, path, obj);
+    if (key && obj[key] !== undefined) return <KeyList values={[obj[key]]} title={withMeanings(key, [obj[key]], fieldDefAt(schema, [...path, key]))} />;
+    const entries = Object.entries(obj);
+    const shown = entries.slice(0, 3);
+    return (
+      <span className="text-zinc-500">
+        {shown.map(([k, v], i) => {
+          const kind = classify(v).kind;
+          return (
+            <Fragment key={k}>
+              {i > 0 && ' · '}
+              {k}
+              {kind !== 'object' && kind !== 'array' && (
+                <>
+                  {' '}
+                  <Scalar value={v} typed={false} />
+                </>
+              )}
+            </Fragment>
+          );
+        })}
+        {entries.length > shown.length && ` · +${entries.length - shown.length}`}
+      </span>
+    );
   }
-  return <Scalar value={value} typed={false} />;
+  return <Scalar value={value} typed={false} meaning={codeMeaning(fieldDefAt(schema, path), value)} />;
+}
+
+/** Tooltip of a key list: the key field, then `CODE — meaning` for documented codes. */
+function withMeanings(key: string, values: unknown[], def: ReturnType<typeof fieldDefAt>): string {
+  const lines = [...new Set(values.map((v) => (codeMeaning(def, v) ? `${String(v)} — ${codeMeaning(def, v)}` : '')).filter(Boolean))];
+  return lines.length ? `${key}\n${lines.join('\n')}` : key;
 }
 
 /** tanstack sortingFn over EJSON cell values (numbers numerically, the rest as text). */

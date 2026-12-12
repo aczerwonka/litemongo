@@ -5,7 +5,8 @@ import { copyText } from '../lib/clipboard';
 import { classify } from '../lib/ejson';
 import { distinctCounts, leafPaths, type DistinctCount } from '../lib/paths';
 import { Scalar } from './values';
-import { toast } from './ui';
+import { toast, CloseButton } from './ui';
+import { HelpTip } from './Help';
 
 /** Runs a server-side distinct scan over the whole (filtered) collection. */
 export type DistinctScan = (path: string) => Promise<DistinctResponse>;
@@ -138,6 +139,7 @@ function DistinctPopover({
         <span className="truncate font-mono text-xs text-zinc-100" title={path}>
           {path}
         </span>
+        <HelpTip id="distinct" />
         <div className="ml-auto flex overflow-hidden rounded border border-zinc-700 text-xs">
           <button
             type="button"
@@ -156,6 +158,7 @@ function DistinctPopover({
             Collection
           </button>
         </div>
+        <CloseButton onClick={onClose} />
       </div>
 
       {drill.length > 0 && (

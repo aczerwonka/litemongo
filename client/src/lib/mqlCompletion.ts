@@ -14,6 +14,8 @@ export interface SchemaField {
   type?: string;
   description?: string;
   enum?: string[];
+  /** Meaning of each documented code. */
+  codes?: Record<string, string>;
   /** Values seen in the data (sample or deep scan), offered after the documented codes. */
   values?: string[];
   isArray: boolean;
@@ -165,7 +167,7 @@ function fieldItems(fields: SchemaField[], under: string[], cursor: CursorContex
       insertText: `${keyText(label, cursor.quote, opts, !!valueTemplate)}${valueTemplate ?? ''}`,
       snippet: !!valueTemplate,
       detail: f.isArray ? 'array' : f.type,
-      documentation: [f.description, f.enum ? `Codes: ${f.enum.join(', ')}` : ''].filter(Boolean).join('\n\n') || undefined,
+      documentation: [f.description, codesDoc(f)].filter(Boolean).join('\n\n') || undefined,
       sortText: `${depth === 1 ? '0' : '1'}${label}`,
       retrigger: !valueTemplate,
     });
@@ -203,7 +205,8 @@ function enumItems(def: SchemaField | undefined, field: string[], cursor: Cursor
   const items: Suggestion[] = codes.map((code) => ({
     label: code,
     kind: 'enum',
-    detail: field.join('.'),
+    detail: def?.codes?.[code] ? `${def.codes[code]} · ${field.join('.')}` : field.join('.'),
+    ...(def?.codes?.[code] ? { documentation: def.codes[code] } : {}),
     insertText: quoted(code),
     sortText: `0${code}`,
   }));
@@ -375,7 +378,7 @@ function documentSuggestions(fields: SchemaField[], cursor: CursorContext, opts:
       insertText: `${keyText(name, cursor.quote, opts, true)}${valueTemplate(f)}`,
       snippet: true,
       detail: [f.isArray ? (f.hasItems ? 'array of objects' : 'array') : f.type, share !== undefined ? `in ${Math.round(share * 100)}% of documents` : 'documented'].filter(Boolean).join(' · '),
-      documentation: [f.description, f.enum?.length ? `Codes: ${f.enum.join(', ')}` : f.values?.length ? `Seen: ${f.values.slice(0, 15).join(', ')}` : ''].filter(Boolean).join('\n\n') || undefined,
+      documentation: [f.description, f.enum?.length ? codesDoc(f) : f.values?.length ? `Seen: ${f.values.slice(0, 15).join(', ')}` : ''].filter(Boolean).join('\n\n') || undefined,
       // Most common first; documented-only fields (no sample) after the sampled ones.
       sortText: `${String(Math.round((1 - (share ?? 0.5)) * 1000)).padStart(4, '0')}${name}`,
       retrigger: container,
@@ -572,3 +575,10 @@ export const DB_METHODS: Method[] = [
   ['getSiblingDB', 'getSiblingDB("$0")', 'Another database on the same connection'],
   ['getName', 'getName()', 'Current database name'],
 ];
+
+/** "Codes:" documentation block, with meanings where the schema has them. */
+export function codesDoc(f: Pick<SchemaField, 'enum' | 'codes'>): string {
+  if (!f.enum?.length) return '';
+  if (!f.codes || !Object.keys(f.codes).length) return `Codes: ${f.enum.join(', ')}`;
+  return ['Codes:', ...f.enum.map((c) => (f.codes?.[c] ? `- \`${c}\` — ${f.codes[c]}` : `- \`${c}\``))].join('\n');
+}

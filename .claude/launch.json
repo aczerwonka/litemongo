@@ -27,6 +27,14 @@
         "dev:client"
       ],
       "port": 5173
+    },
+    {
+      "name": "prod",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "start"
+      ],
+      "port": 3001
     }
   ]
 }

@@ -13,6 +13,7 @@ import {
   withField,
   withFieldPatch,
   withoutField,
+  withCodes,
   withSampledEnums,
   type FieldDef,
   type FieldMap,
@@ -21,9 +22,21 @@ import {
 import { contextFor, useProfile } from '../store/useConnectionStore';
 import { useActiveTab } from '../store/useTabStore';
 import { useUiStore } from '../store/useUiStore';
-import { useSchemas, useWorkspaceStore } from '../store/useWorkspaceStore';
+import { ENV_STYLES, useConnectionStore } from '../store/useConnectionStore';
+import {
+  autoScope,
+  connectionKey,
+  connectionsWith,
+  scopeSchemas,
+  useActiveConnectionId,
+  useSchemas,
+  useWorkspaceStore,
+  type SchemaScope,
+} from '../store/useWorkspaceStore';
 import type { CollectionSchema } from '../types';
 import { Button, inputClass, Modal, toast, useServerInfo } from './ui';
+import { HelpTip } from './Help';
+import { ImportSchemaDialog, ShareSchemaDialog } from './SchemaShare';
 
 /**
  * Schema Manager: documents which fields to expect on which object, level by
@@ -55,20 +68,30 @@ function SchemaDialog() {
   const tab = useActiveTab();
   const profile = useProfile(tab.connectionId);
   const db = tab.db ?? (profile ? defaultDbFromUri(profile.uri) : null);
-  const schemas = useSchemas();
+  const activeConn = useActiveConnectionId();
+  const config = useWorkspaceStore((s) => s.config);
+  const [scope, setScope] = useState<SchemaScope>(() => autoScope(config, initial ?? tab.collection ?? '', activeConn));
+  const scopeConn = scope === 'global' ? null : scope;
+  const schemas = useSchemas(scopeConn);
+  const own = scopeSchemas(config, scope);
   const dbCollections = useCollectionNames(profile, db);
   const names = useMemo(() => [...new Set([...Object.keys(schemas), ...dbCollections])].sort(), [schemas, dbCollections]);
   const [selected, setSelected] = useState<string | null>(initial ?? tab.collection ?? names[0] ?? null);
   const [newName, setNewName] = useState('');
+  const [importing, setImporting] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const updateSchema = useWorkspaceStore((s) => s.updateSchema);
 
   return (
-    <Modal title="Schema" onClose={close} size="full">
+    <Modal title={<span className="inline-flex items-center gap-2">Schema <HelpTip id="schema" /></span>} onClose={close} size="full">
       <div className="flex h-full min-h-0 gap-4">
         <nav className="flex w-52 shrink-0 flex-col gap-2 border-r border-zinc-800 pr-3" aria-label="Collections">
+          <ScopePicker scope={scope} activeConn={activeConn} onChange={setScope} />
           <ul className="min-h-0 flex-1 overflow-auto">
             {names.map((name) => {
               const count = flattenFields(fieldMapOf(schemas[name])).length;
+              const others = connectionsWith(config, name);
+              const ownHere = !scopeConn || !!own[name];
               return (
                 <li key={name}>
                   <button
@@ -76,7 +99,18 @@ function SchemaDialog() {
                     onClick={() => setSelected(name)}
                     className={`flex w-full items-center gap-2 rounded px-2 py-1 text-left font-mono text-sm ${name === selected ? 'bg-zinc-800 text-zinc-50' : 'text-zinc-400 hover:bg-zinc-800/60 hover:text-zinc-200'}`}
                   >
-                    <span className="truncate">{name}</span>
+                    <span className={`truncate ${ownHere ? '' : 'opacity-60'}`}>{name}</span>
+                    {scope === 'global'
+                      ? others.length > 0 && (
+                          <span className="font-sans text-[10px] text-sky-400" title={`Own schema on: ${others.map((o) => o.name).join(', ')}`}>
+                            ⛁{others.length}
+                          </span>
+                        )
+                      : ownHere && (
+                          <span className="font-sans text-[10px] text-sky-400" title="This connection has its own schema of this collection">
+                            ●
+                          </span>
+                        )}
                     <span className={`ml-auto text-xs ${count ? 'text-emerald-400' : 'text-zinc-600'}`}>{count || '—'}</span>
                   </button>
                 </li>
@@ -90,7 +124,7 @@ function SchemaDialog() {
               e.preventDefault();
               const name = newName.trim();
               if (!name) return;
-              if (!schemas[name]) updateSchema(name, (s) => s);
+              if (!schemas[name] || (scopeConn && !own[name])) updateSchema(name, (s) => s, scope);
               setSelected(name);
               setNewName('');
             }}
@@ -106,10 +140,20 @@ function SchemaDialog() {
               +
             </Button>
           </form>
+          <div className="grid grid-cols-2 gap-1">
+            <Button onClick={() => setExporting(true)} title="Copy or download the whole schema of this scope (all collections) as JSON or Markdown">
+              ⇪ Export…
+            </Button>
+            <Button onClick={() => setImporting(true)} title="Add schemas someone shared with you (JSON or litemongo.config.json)">
+              ⇩ Import…
+            </Button>
+          </div>
+          {exporting && <ShareSchemaDialog scope={scope} onClose={() => setExporting(false)} />}
+          {importing && <ImportSchemaDialog scope={scope} onClose={() => setImporting(false)} onImported={setSelected} />}
         </nav>
         <div className="min-h-0 min-w-0 flex-1">
           {selected ? (
-            <CollectionEditor key={selected} collection={selected} db={db} canScan={!!profile && !!db && dbCollections.includes(selected)} />
+            <CollectionEditor key={`${scope}:${selected}`} scope={scope} collection={selected} db={db} canScan={!!profile && !!db && dbCollections.includes(selected)} />
           ) : (
             <p className="text-sm text-zinc-500">Pick a collection on the left to document its fields.</p>
           )}
@@ -119,11 +163,17 @@ function SchemaDialog() {
   );
 }
 
-function CollectionEditor({ collection, db, canScan }: { collection: string; db: string | null; canScan: boolean }) {
-  const schema = useSchemas()[collection] ?? EMPTY_SCHEMA;
-  const allSchemas = useSchemas();
+function CollectionEditor({ collection, db, canScan, scope }: { collection: string; db: string | null; canScan: boolean; scope: SchemaScope }) {
+  const scopeConn = scope === 'global' ? null : scope;
+  const config = useWorkspaceStore((s) => s.config);
+  const own = scopeSchemas(config, scope)[collection];
+  const schema = own ?? EMPTY_SCHEMA;
+  const allSchemas = useSchemas(scopeConn);
+  const others = connectionsWith(config, collection);
+  const connName = useScopeName(scope);
   const updateSchema = useWorkspaceStore((s) => s.updateSchema);
   const removeSchema = useWorkspaceStore((s) => s.removeSchema);
+  const update = (fn: (s: CollectionSchema) => CollectionSchema) => updateSchema(collection, fn, scope);
   const tab = useActiveTab();
   const profile = useProfile(tab.connectionId);
   const forceReadOnly = useServerInfo().data?.forceReadOnly ?? false;
@@ -132,6 +182,14 @@ function CollectionEditor({ collection, db, canScan }: { collection: string; db:
   const [scanning, setScanning] = useState(false);
   const [sample, setSample] = useState(SAMPLE);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [codesOpen, setCodesOpen] = useState<Set<string>>(new Set());
+  const toggleCodes = (path: string) =>
+    setCodesOpen((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
 
   const fields = fieldMapOf(schema);
   const flat = useMemo(() => flattenFields(fields), [fields]);
@@ -159,18 +217,18 @@ function CollectionEditor({ collection, db, canScan }: { collection: string; db:
     return out;
   }, [allSchemas, collection]);
 
-  const setFields = (next: FieldMap) => updateSchema(collection, (s) => ({ ...s, coreFields: next }));
+  const setFields = (next: FieldMap) => update((s) => ({ ...s, coreFields: next }));
   const patch = (key: string[], p: Partial<FieldDef>) => setFields(withFieldPatch(fields, key, p));
 
   const toggleList = (list: 'idPaths' | 'protectedCodePaths', path: string) =>
-    updateSchema(collection, (s) => {
+    update((s) => {
       const current = s[list] ?? [];
       const next = current.includes(path) ? current.filter((p) => p !== path) : [...current, path];
       return { ...s, [list]: next };
     });
 
   const setReference = (path: string, target: string) =>
-    updateSchema(collection, (s) => {
+    update((s) => {
       const foreignKeys = { ...s.foreignKeys };
       if (target.trim()) foreignKeys[path] = target.trim();
       else delete foreignKeys[path];
@@ -178,7 +236,7 @@ function CollectionEditor({ collection, db, canScan }: { collection: string; db:
     });
 
   const remove = (f: FlatField) =>
-    updateSchema(collection, (s) => ({
+    update((s) => ({
       ...s,
       coreFields: withoutField(fields, f.key),
       idPaths: s.idPaths?.filter((p) => !isUnderPath(p, f.configPath)),
@@ -194,7 +252,7 @@ function CollectionEditor({ collection, db, canScan }: { collection: string; db:
       const inferred = inferFields(res.documents);
       const merged = mergeFields(fields, inferred.fields);
       const coded = withSampledEnums(merged.fields, res.documents);
-      updateSchema(collection, (s) => ({ ...s, coreFields: coded.fields, idPaths: s.idPaths ?? ['_id'] }));
+      update((s) => ({ ...s, coreFields: coded.fields, idPaths: s.idPaths ?? ['_id'] }));
       setCoverage(inferred.coverage);
       setScanned(res.documents.length);
       toast(
@@ -209,18 +267,41 @@ function CollectionEditor({ collection, db, canScan }: { collection: string; db:
     }
   };
 
+  if (scopeConn && !own) {
+    const global = config.schemas?.[collection];
+    return (
+      <div className="flex flex-col gap-3">
+        <h3 className="font-mono text-base font-semibold text-zinc-50">{collection}</h3>
+        <div className="rounded border border-sky-800 bg-zinc-950 p-4 text-sm text-zinc-300">
+          <p>
+            Connection <b className="text-sky-300">{connName}</b> uses the <b>global</b> schema of <span className="font-mono">{collection}</span>
+            {global ? ` (${flattenFields(fieldMapOf(global)).length} fields)` : ' (nothing documented yet)'}.
+          </p>
+          <p className="mt-1 text-zinc-500">
+            Give this connection its own schema when its data differs — other fields, codes or meanings. It starts as a copy of the global schema and from then
+            on is used instead of it whenever a tab of this connection is open. Other connections keep the global one.
+          </p>
+          <Button className="mt-3" variant="primary" onClick={() => update((s) => s)}>
+            ＋ Own schema for {connName}
+            {global ? ' (copy of global)' : ''}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="font-mono text-base font-semibold text-zinc-50">{collection}</h3>
         <label className="flex items-center gap-1 text-sm text-zinc-400">
-          Badge
+          Key field
           <select
             className={`${inputClass} font-mono`}
-            title="Field shown as the [badge] for documents of this collection"
+            title="Field that names documents of this collection: shown first in bold, used in lists, titles and the tree"
             value={schema.displayBadgeField ?? ''}
             onChange={(e) =>
-              updateSchema(collection, (s) => {
+              update((s) => {
                 const next = { ...s };
                 if (e.target.value) next.displayBadgeField = e.target.value;
                 else delete next.displayBadgeField;
@@ -275,13 +356,30 @@ function CollectionEditor({ collection, db, canScan }: { collection: string; db:
           <Button
             variant="ghost"
             onClick={() => {
-              if (window.confirm(`Remove the schema of "${collection}" from the workspace config?`)) removeSchema(collection);
+              const question =
+                scope === 'global'
+                  ? `Remove the global schema of "${collection}" from the workspace config?`
+                  : `Remove the own schema of "${collection}" on ${connName}? That connection uses the global schema again.`;
+              if (window.confirm(question)) removeSchema(collection, scope);
             }}
           >
-            🗑 Remove
+            🗑 {scope === 'global' ? 'Remove' : 'Back to global'}
           </Button>
         </div>
       </div>
+      {scopeConn ? (
+        <p className="rounded border border-sky-800 px-3 py-1.5 text-xs text-zinc-300">
+          <b className="text-sky-300">Own schema of {connName}</b> — used instead of the global schema on this connection. Edits here do not change the global
+          schema.
+        </p>
+      ) : (
+        others.length > 0 && (
+          <p className="rounded border border-zinc-800 px-3 py-1.5 text-xs text-zinc-400">
+            Global schema — <b className="text-sky-300">{others.map((o) => o.name).join(', ')}</b> {others.length === 1 ? 'has its' : 'have their'} own schema of
+            this collection; edits here do not reach {others.length === 1 ? 'it' : 'them'}.
+          </p>
+        )
+      )}
       <input
         key={`desc:${schema.description ?? ''}`}
         className={`${inputClass} w-full`}
@@ -290,7 +388,7 @@ function CollectionEditor({ collection, db, canScan }: { collection: string; db:
         defaultValue={schema.description ?? ''}
         onBlur={(e) => {
           const description = e.target.value.trim();
-          if (description !== (schema.description ?? '')) updateSchema(collection, (s) => ({ ...s, description }));
+          if (description !== (schema.description ?? '')) update((s) => ({ ...s, description }));
         }}
       />
 
@@ -414,18 +512,36 @@ function CollectionEditor({ collection, db, canScan }: { collection: string; db:
                     </td>
                     <td className="px-1 py-0.5">
                       {!container && (
-                        <input
-                          key={`enum:${(f.def.enum ?? []).join(',')}`}
-                          aria-label={`Allowed values of ${f.configPath}`}
-                          className={`${cellInput} font-mono`}
-                          placeholder="any"
-                          defaultValue={(f.def.enum ?? []).join(', ')}
-                          spellCheck={false}
-                          onBlur={(e) => {
-                            const values = e.target.value.split(',').map((v) => v.trim()).filter(Boolean);
-                            if (values.join(',') !== (f.def.enum ?? []).join(',')) patch(f.key, { enum: values });
-                          }}
-                        />
+                        <div className="flex items-center gap-1">
+                          <input
+                            key={`enum:${(f.def.enum ?? []).join(',')}`}
+                            aria-label={`Allowed values of ${f.configPath}`}
+                            className={`${cellInput} min-w-0 flex-1 font-mono`}
+                            placeholder="any"
+                            defaultValue={(f.def.enum ?? []).join(', ')}
+                            spellCheck={false}
+                            onBlur={(e) => {
+                              const values = [...new Set(e.target.value.split(',').map((v) => v.trim()).filter(Boolean))];
+                              if (values.join(',') !== (f.def.enum ?? []).join(',')) patch(f.key, withCodes(f.def, values));
+                            }}
+                          />
+                          <button
+                            type="button"
+                            aria-expanded={codesOpen.has(f.configPath)}
+                            aria-label={`Code meanings of ${f.configPath}`}
+                            title="Code dictionary: what each value means (shown in tooltips, autocomplete, shared docs and MCP)"
+                            onClick={() => toggleCodes(f.configPath)}
+                            className={`shrink-0 rounded border px-1 text-[11px] ${
+                              codesOpen.has(f.configPath)
+                                ? 'border-indigo-600 bg-indigo-900 text-indigo-100'
+                                : meaningsCount(f.def)
+                                  ? 'border-indigo-800 bg-indigo-950 text-indigo-200'
+                                  : 'border-zinc-800 text-zinc-600 hover:text-zinc-300'
+                            }`}
+                          >
+                            📖{f.def.enum?.length ? ` ${meaningsCount(f.def)}/${f.def.enum.length}` : ''}
+                          </button>
+                        </div>
                       )}
                     </td>
                     <td className="px-1 py-0.5">
@@ -454,6 +570,14 @@ function CollectionEditor({ collection, db, canScan }: { collection: string; db:
                       </button>
                     </td>
                   </tr>
+                  {codesOpen.has(f.configPath) && !container && (
+                    <CodeDictionaryRow
+                      def={f.def}
+                      path={f.configPath}
+                      level={f.level}
+                      onChange={(values, meanings) => patch(f.key, withCodes(f.def, values, meanings))}
+                    />
+                  )}
                   {closingAfter(i).map((c) => (
                     <AddFieldRow
                       key={`add:${c.configPath}`}
@@ -484,6 +608,160 @@ function CollectionEditor({ collection, db, canScan }: { collection: string; db:
 }
 
 const EMPTY_SCHEMA: CollectionSchema = {};
+
+/** Display name of a scope: "Global", or the connection's name. */
+export function useScopeName(scope: SchemaScope): string {
+  const profileName = useConnectionStore((s) => (scope === 'global' ? undefined : s.profiles.find((p) => p.id === scope)?.name));
+  const entryName = useWorkspaceStore((s) => (scope === 'global' ? undefined : s.config.connectionSchemas?.[scope]?.name));
+  return scope === 'global' ? 'Global' : (profileName ?? entryName ?? scope);
+}
+
+/** Global schema, or the own schemas of one connection. */
+function ScopePicker({ scope, activeConn, onChange }: { scope: SchemaScope; activeConn: string | null; onChange: (s: SchemaScope) => void }) {
+  const config = useWorkspaceStore((s) => s.config);
+  const profiles = useConnectionStore((s) => s.profiles);
+  const count = (id: string) => Object.keys(scopeSchemas(config, id)).length;
+  // Entries of connections this browser does not have (config made elsewhere).
+  const known = new Set(profiles.map((p) => connectionKey(config, p.id, p.name)).filter(Boolean));
+  const foreign = Object.entries(config.connectionSchemas ?? {}).filter(([k]) => !known.has(k));
+  const isConn = scope !== 'global';
+  return (
+    <div className="flex flex-col gap-1.5" title="Global schema (every connection), or one connection's own schemas, used instead of the global ones on that connection">
+      <div role="radiogroup" aria-label="Schema scope" className="grid grid-cols-2 gap-1">
+        <button
+          type="button"
+          role="radio"
+          aria-checked={!isConn}
+          onClick={() => onChange('global')}
+          className={`rounded border px-2 py-1 text-xs font-semibold ${!isConn ? 'border-zinc-400 bg-zinc-800 text-zinc-50' : 'border-zinc-800 text-zinc-500 hover:text-zinc-200'}`}
+        >
+          🌐 Global
+        </button>
+        <button
+          type="button"
+          role="radio"
+          aria-checked={isConn}
+          disabled={!activeConn && profiles.length === 0 && foreign.length === 0}
+          onClick={() => !isConn && onChange(activeConn ?? profiles[0]?.id ?? foreign[0]?.[0] ?? 'global')}
+          className={`whitespace-nowrap rounded border px-1 py-1 text-xs font-semibold disabled:opacity-40 ${isConn ? 'border-sky-500 bg-zinc-800 text-zinc-50' : 'border-zinc-800 text-zinc-500 hover:text-zinc-200'}`}
+        >
+          ⛁ Connection
+        </button>
+      </div>
+      {isConn && (
+        <select className={`${inputClass} w-full text-xs`} aria-label="Connection" value={scope} onChange={(e) => onChange(e.target.value)}>
+          {profiles.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name} · {ENV_STYLES[p.env].label}
+              {count(p.id) ? ` (${count(p.id)})` : ''}
+              {p.id === activeConn ? '  • current' : ''}
+            </option>
+          ))}
+          {foreign.map(([k, e]) => (
+            <option key={k} value={k}>
+              {e?.name ?? k} (not on this machine, {Object.keys(e?.schemas ?? {}).length})
+            </option>
+          ))}
+        </select>
+      )}
+    </div>
+  );
+}
+
+function meaningsCount(def: FieldDef): number {
+  return (def.enum ?? []).filter((c) => def.codes?.[c]).length;
+}
+
+/** Inline editor of a field's code dictionary: each allowed value and what it means. */
+function CodeDictionaryRow({
+  def,
+  path,
+  level,
+  onChange,
+}: {
+  def: FieldDef;
+  path: string;
+  level: number;
+  onChange: (values: string[], meanings: Record<string, string>) => void;
+}) {
+  const values = def.enum ?? [];
+  const meanings = def.codes ?? {};
+  const [newCode, setNewCode] = useState('');
+  const [newMeaning, setNewMeaning] = useState('');
+  const add = () => {
+    const code = newCode.trim();
+    if (!code) return;
+    onChange(values.includes(code) ? values : [...values, code], { ...meanings, [code]: newMeaning.trim() || meanings[code] || '' });
+    setNewCode('');
+    setNewMeaning('');
+  };
+  return (
+    <tr className="bg-indigo-950/20">
+      <td colSpan={8} className="py-1.5 pr-2" style={{ paddingLeft: 8 + (level - 1) * 20 + 16 }}>
+        <div className="mb-1 text-[11px] text-indigo-300">
+          Codes of <span className="font-mono">{path}</span> — what each value means
+        </div>
+        <table className="w-full max-w-3xl text-[13px]" aria-label={`Code dictionary of ${path}`}>
+          <tbody>
+            {values.map((code) => (
+              <tr key={code} className="border-t border-zinc-900">
+                <td className="w-56 px-1 py-0.5 font-mono text-indigo-200">{code}</td>
+                <td className="px-1 py-0.5">
+                  <input
+                    key={`m:${code}:${meanings[code] ?? ''}`}
+                    aria-label={`Meaning of ${code}`}
+                    className={cellInput}
+                    placeholder="meaning…"
+                    defaultValue={meanings[code] ?? ''}
+                    onBlur={(e) => e.target.value.trim() !== (meanings[code] ?? '') && onChange(values, { ...meanings, [code]: e.target.value.trim() })}
+                  />
+                </td>
+                <td className="w-8 text-right">
+                  <button
+                    type="button"
+                    aria-label={`Remove code ${code}`}
+                    className="px-1 text-zinc-600 hover:text-red-400"
+                    onClick={() => onChange(values.filter((v) => v !== code), meanings)}
+                  >
+                    ✕
+                  </button>
+                </td>
+              </tr>
+            ))}
+            <tr className="border-t border-zinc-900">
+              <td className="px-1 py-0.5">
+                <input
+                  className={`${cellInput} font-mono`}
+                  placeholder="+ code"
+                  aria-label={`New code of ${path}`}
+                  value={newCode}
+                  onChange={(e) => setNewCode(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && add()}
+                  spellCheck={false}
+                />
+              </td>
+              <td className="px-1 py-0.5">
+                <input
+                  className={cellInput}
+                  placeholder="meaning"
+                  aria-label={`Meaning of the new code of ${path}`}
+                  value={newMeaning}
+                  onChange={(e) => setNewMeaning(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && add()}
+                />
+              </td>
+              <td className="text-right">
+                <button type="button" aria-label="Add code" className="px-1 text-zinc-500 hover:text-emerald-300" onClick={add} disabled={!newCode.trim()}>
+                  ＋
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </td>
+    </tr>
+  );
+}
 
 function AddFieldRow({ level, label, onAdd }: { level: number; label: string; onAdd: (name: string) => void }) {
   const [name, setName] = useState('');

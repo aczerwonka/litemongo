@@ -1,5 +1,5 @@
 import { maskUri } from '../lib/api';
-import { ENV_STYLES, isLockedEnv, useConnectionStore, useProfile } from '../store/useConnectionStore';
+import { confirmsWrites, ENV_STYLES, isLockedEnv, isLockedProfile, useConnectionStore, useProfile } from '../store/useConnectionStore';
 import { useLive, useSessionStore } from '../store/useSessionStore';
 import { groupKey, tabTitle, useActiveTab, useTabStore, type QueryTab } from '../store/useTabStore';
 import { useServerInfo } from './ui';
@@ -126,12 +126,13 @@ function EnvBanner() {
     );
   }
   const style = ENV_STYLES[profile.env];
-  const envLocked = isLockedEnv(profile.env);
+  const envLocked = isLockedProfile(profile);
+  const sharedLocked = !isLockedEnv(profile.env) && envLocked;
   const locked = forceReadOnly || envLocked || profile.readOnly;
 
   const toggle = () => {
     if (forceReadOnly || envLocked) return;
-    if (profile.readOnly && profile.env === 'test') {
+    if (profile.readOnly && confirmsWrites(profile.env)) {
       const ok = window.confirm(`Unlock WRITES on "${profile.name}" (${style.label})?\n\nPaste and scripts will be able to modify this environment.`);
       if (!ok) return;
     }
@@ -143,6 +144,11 @@ function EnvBanner() {
       <span className="font-semibold">{profile.name}</span>
       {!connected && <span className="rounded bg-black/40 px-1.5 py-0.5 text-xs">DISCONNECTED</span>}
       <span className="rounded bg-black/25 px-1.5 py-0.5 text-xs tracking-wide uppercase">{style.label}</span>
+      {profile.shared && (
+        <span className="rounded bg-black/25 px-1.5 py-0.5 text-xs" title="Shared connection: credentials are kept on the LiteMongo server, not in this browser">
+          SHARED
+        </span>
+      )}
       <span className="hidden truncate font-mono text-xs text-white/70 md:inline">{maskUri(profile.uri)}</span>
       {tab.db && (
         <span className="font-mono text-xs text-white/90">
@@ -157,14 +163,16 @@ function EnvBanner() {
         title={
           forceReadOnly
             ? 'FORCE_READ_ONLY is set on this LiteMongo server'
-            : envLocked
-              ? `${style.label} connections are always read-only`
-              : 'Toggle Read-Only lock'
+            : sharedLocked
+              ? 'Shared connection: kept read-only by the LiteMongo server'
+              : envLocked
+                ? `${style.label} connections are always read-only`
+                : 'Toggle Read-Only lock'
         }
         className={`ml-auto flex items-center gap-1.5 rounded px-2 py-0.5 text-xs font-semibold ${locked ? 'bg-black/35' : 'bg-white text-red-700'} disabled:cursor-not-allowed`}
       >
         {locked ? '🔒 READ-ONLY' : '🔓 WRITES ENABLED'}
-        {forceReadOnly ? ' (server)' : envLocked ? ` (${style.label})` : ''}
+        {forceReadOnly ? ' (server)' : sharedLocked ? ' (shared)' : envLocked ? ` (${style.label})` : ''}
       </button>
     </div>
   );

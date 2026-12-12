@@ -9,12 +9,11 @@ import type {
   RemapSummary,
   WorkspaceConfig,
 } from '../types';
+import type { SharedProfileInfo } from '../store/useConnectionStore';
 
-/** What a request needs to know about a connection. Sent per request, never stored server-side. */
-export interface ConnectionContext {
-  uri: string;
-  readOnly: boolean;
-}
+import { connectionHeaders, type ConnectionContext } from './connectionHeaders';
+
+export type { ConnectionContext };
 
 export class ApiError extends Error {
   constructor(
@@ -31,11 +30,7 @@ async function call<T>(
   path: string,
   options: { conn?: ConnectionContext; body?: unknown } = {},
 ): Promise<T> {
-  const headers: Record<string, string> = {};
-  if (options.conn) {
-    headers['X-Mongo-URI'] = options.conn.uri;
-    headers['X-Read-Only'] = options.conn.readOnly ? 'true' : 'false';
-  }
+  const headers: Record<string, string> = options.conn ? connectionHeaders(options.conn) : {};
   if (options.body !== undefined) headers['Content-Type'] = 'application/json';
   let res: Response;
   try {
@@ -160,6 +155,8 @@ type TransferConfig =Pick<WorkspaceConfig, 'schemas' | 'renumberingRules'>;
 
 export const api = {
   health: () => call<{ ok: boolean; forceReadOnly: boolean }>('GET', '/api/health'),
+
+  sharedProfiles: () => call<{ profiles: SharedProfileInfo[] }>('GET', '/api/shared-profiles'),
 
   testConnection: (conn: ConnectionContext) =>
     call<{ serverVersion: string; pingMs: number; defaultDb: string | null; databases: string[] | null }>(

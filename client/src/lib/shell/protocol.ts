@@ -5,6 +5,8 @@ export interface RunRequest {
   script: string;
   db: string;
   uri: string;
+  /** Shared TEST / UAT profile id (sent instead of the URI). */
+  sharedProfile?: string;
   readOnly: boolean;
   /** Documents shown when the script's result is an unlimited cursor. */
   displayLimit: number;

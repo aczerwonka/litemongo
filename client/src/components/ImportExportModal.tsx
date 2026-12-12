@@ -3,12 +3,13 @@ import { useState } from 'react';
 import { create } from 'zustand';
 import { api, defaultDbFromUri } from '../lib/api';
 import { readText } from '../lib/clipboard';
-import { contextFor, ENV_STYLES, isLockedEnv, useProfile } from '../store/useConnectionStore';
+import { confirmsWrites, contextFor, ENV_STYLES, isLockedProfile, useProfile } from '../store/useConnectionStore';
 import { useActiveTab } from '../store/useTabStore';
-import { useWorkspaceStore } from '../store/useWorkspaceStore';
+import { effectiveSchemas, useWorkspaceStore } from '../store/useWorkspaceStore';
 import type { RemapSummary } from '../types';
 import { ConfigEditor } from './ConfigEditor';
 import { Button, ErrorBox, Field, inputClass, Modal, toast, useServerInfo } from './ui';
+import { HelpTip } from './Help';
 
 type TransferState =
   | { mode: 'paste' }
@@ -40,7 +41,7 @@ export function ImportExportModal() {
 
 function CopyFallback({ text, summary, onClose }: { text: string; summary: string; onClose: () => void }) {
   return (
-    <Modal title="Copy EJSON bundle" onClose={onClose} wide>
+    <Modal title={<span className="inline-flex items-center gap-2">Copy EJSON bundle <HelpTip id="copy-paste" /></span>} onClose={onClose} wide>
       <p className="mb-2 text-sm text-zinc-400">
         The browser blocked clipboard access ({summary}). Select the text below and copy it manually.
       </p>
@@ -69,7 +70,7 @@ function PasteData({ onClose }: { onClose: () => void }) {
   const [remap, setRemap] = useState(true);
   const [targetDb, setTargetDb] = useState(tab.db ?? (profile ? defaultDbFromUri(profile.uri) ?? '' : ''));
 
-  const transferConfig = { schemas: config.schemas, renumberingRules: config.renumberingRules };
+  const transferConfig = { schemas: effectiveSchemas(config, profile?.id), renumberingRules: config.renumberingRules };
 
   const preview = useMutation({
     mutationFn: () => api.dryRun({ bundle, remap, ...transferConfig }),
@@ -97,13 +98,13 @@ function PasteData({ onClose }: { onClose: () => void }) {
     paste.reset();
   };
 
-  const locked = !profile || forceReadOnly || profile.readOnly || isLockedEnv(profile.env);
+  const locked = !profile || forceReadOnly || profile.readOnly || isLockedProfile(profile);
   const style = profile ? ENV_STYLES[profile.env] : undefined;
 
   const doPaste = () => {
     if (!profile || !preview.data) return;
     const n = preview.data.summary.totals.documents;
-    if (profile.env === 'test') {
+    if (confirmsWrites(profile.env)) {
       const ok = window.confirm(`Insert ${n} document(s) into "${targetDb}" on ${profile.name} (${style?.label})?`);
       if (!ok) return;
     }
@@ -121,7 +122,7 @@ function PasteData({ onClose }: { onClose: () => void }) {
 
   return (
     <Modal
-      title="Paste EJSON bundle"
+      title={<span className="inline-flex items-center gap-2">Paste EJSON bundle <HelpTip id="copy-paste" /></span>}
       onClose={onClose}
       wide
       footer={
@@ -130,7 +131,7 @@ function PasteData({ onClose }: { onClose: () => void }) {
             {preview.isPending ? 'Previewing…' : 'Preview (dry run)'}
           </Button>
           <Button
-            variant={profile?.env === 'test' ? 'danger' : 'primary'}
+            variant={profile && confirmsWrites(profile.env) ? 'danger' : 'primary'}
             onClick={doPaste}
             disabled={locked || !preview.data || !targetDb.trim() || paste.isPending || paste.isSuccess}
             title={locked ? 'Connection is read-only' : undefined}

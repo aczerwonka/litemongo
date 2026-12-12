@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 import { api, type ConnectionContext, type IndexInfo } from '../lib/api';
 import { classify, shellText } from '../lib/ejson';
 import { Button, ErrorBox } from './ui';
+import { HelpTip } from './Help';
 
 /** Lightweight right-hand drawer listing the indexes of the active collection. */
 export function IndexDrawer({
@@ -39,6 +40,7 @@ export function IndexDrawer({
     >
       <div className="flex items-center gap-2 border-b border-zinc-800 px-4 py-3">
         <h2 className="text-base font-semibold">Indexes</h2>
+        <HelpTip id="indexes" />
         <span className="truncate font-mono text-sm text-zinc-400">
           {db}.{collection}
         </span>

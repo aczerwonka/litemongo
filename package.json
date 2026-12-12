@@ -19,6 +19,7 @@
     "start": "npm run start -w server",
     "typecheck": "npm run typecheck -w server && npm run typecheck -w client",
     "test": "npm test -w server",
+    "help:screens": "node scripts/help-screens.mjs",
     "desktop:install": "npm install --prefix desktop",
     "desktop:dev": "npm run build && npm run start --prefix desktop",
     "desktop:dist": "npm run build && npm run dist --prefix desktop"

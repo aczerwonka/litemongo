@@ -4,7 +4,7 @@ import type { CollectionSchema, EjsonDoc, MasterDetailNode, RelationLevel } from
 import type { DistinctScan } from './DistinctPopover';
 import { DocTree } from './DocTree';
 import { arraySource, Grid, relationBadge, rootSource, type GridRow, type TableSource } from './Grid';
-import { CodeBadge } from './values';
+import { KeyValue } from './values';
 
 /**
  * Master-Detail view: three linked panes instead of tables nested in tables.
@@ -288,7 +288,7 @@ function DetailPane({
       <div role="tablist" className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-zinc-800 bg-zinc-900 px-2 text-xs">
         <span className="mr-1 flex shrink-0 items-center gap-1 py-1 text-zinc-500">
           {source.arrayPath.length ? `${source.arrayPath.join('.')}[${row.index}]` : source.collection}
-          {badgeValue !== undefined && <CodeBadge value={badgeValue} title={source.badgeField} />}
+          {badgeValue !== undefined && <KeyValue value={badgeValue} title={source.badgeField} />}
           <span className="text-zinc-600">›</span>
         </span>
         {sections.map((s) => (

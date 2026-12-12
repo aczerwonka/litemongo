@@ -2,12 +2,34 @@ import type { FastifyRequest } from 'fastify';
 import type { Db } from 'mongodb';
 import { getClient } from '../db/connection.js';
 import { badRequest } from './http.js';
+import { findSharedProfile, type SharedProfile } from './sharedProfiles.js';
 
-/** Read the per-request connection string. It is used, never stored or logged. */
+function headerValue(request: FastifyRequest, name: string): string | undefined {
+  const value = request.headers[name];
+  return (Array.isArray(value) ? value[0] : value)?.trim() || undefined;
+}
+
+/**
+ * Shared profile named by `X-Mongo-Profile`, or undefined when the header is absent.
+ * An unknown id is a 400 (never falls back to X-Mongo-URI).
+ */
+export function sharedProfileFrom(request: FastifyRequest): SharedProfile | undefined {
+  const id = headerValue(request, 'x-mongo-profile');
+  if (!id) return undefined;
+  const profile = findSharedProfile(id);
+  if (!profile) throw badRequest(`Unknown shared profile "${id}" (not configured on this LiteMongo server)`);
+  return profile;
+}
+
+/**
+ * The connection string for this request: from a shared profile (`X-Mongo-Profile`)
+ * or sent by the browser (`X-Mongo-URI`). It is used, never stored or logged.
+ */
 export function mongoUriFrom(request: FastifyRequest): string {
-  const header = request.headers['x-mongo-uri'];
-  const uri = Array.isArray(header) ? header[0] : header;
-  if (!uri) throw badRequest('Missing X-Mongo-URI header');
+  const shared = sharedProfileFrom(request);
+  if (shared) return shared.uri;
+  const uri = headerValue(request, 'x-mongo-uri');
+  if (!uri) throw badRequest('Missing X-Mongo-URI (or X-Mongo-Profile) header');
   return uri;
 }
 

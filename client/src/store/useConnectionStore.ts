@@ -10,11 +10,11 @@ import type { ConnectionContext } from '../lib/api';
 
 /**
  * Environment of a connection. PROD and CLIENT are always read-only (red);
- * TEST is orange; DEV and LOCAL are green.
+ * TEST and UAT are orange; DEV and LOCAL are green.
  */
-export type EnvKind = 'prod' | 'client' | 'test' | 'dev' | 'local';
+export type EnvKind = 'prod' | 'client' | 'test' | 'uat' | 'dev' | 'local';
 
-export const ENV_KINDS: EnvKind[] = ['prod', 'client', 'test', 'dev', 'local'];
+export const ENV_KINDS: EnvKind[] = ['prod', 'client', 'test', 'uat', 'dev', 'local'];
 
 /** Fields of the "Parameters" connection form (the URI is built from these). */
 export interface ConnectionParams {
@@ -49,6 +49,24 @@ export interface ConnectionProfile {
   readOnly: boolean;
   /** Present when the profile was created with the parameter form. */
   params?: ConnectionParams;
+  /**
+   * Shared TEST / UAT profile configured on the server (SHARED_PROFILES). Its
+   * `uri` is only for display (password removed); requests send its id as
+   * `X-Mongo-Profile`. Never persisted in this browser; not editable here.
+   */
+  shared?: { id: string; serverReadOnly: boolean };
+}
+
+/** Id prefix of shared profiles in this store (keeps them apart from browser profiles). */
+const SHARED_PREFIX = 'shared:';
+
+/** As returned by GET /api/shared-profiles. */
+export interface SharedProfileInfo {
+  id: string;
+  name: string;
+  env: 'test' | 'uat';
+  readOnly: boolean;
+  displayUri: string;
 }
 
 interface EnvStyle {
@@ -69,6 +87,7 @@ export const ENV_STYLES: Record<EnvKind, EnvStyle> = {
   prod: { label: 'PROD', locked: true, ...RED },
   client: { label: 'CLIENT', locked: true, ...RED },
   test: { label: 'TEST', locked: false, ...ORANGE },
+  uat: { label: 'UAT', locked: false, ...ORANGE },
   dev: { label: 'DEV', locked: false, ...GREEN },
   local: { label: 'LOCAL', locked: false, ...GREEN },
 };
@@ -76,6 +95,16 @@ export const ENV_STYLES: Record<EnvKind, EnvStyle> = {
 /** PROD / CLIENT connections can never write. */
 export function isLockedEnv(env: EnvKind): boolean {
   return ENV_STYLES[env]?.locked ?? true;
+}
+
+/** The lock cannot be opened: PROD / CLIENT, or a shared profile the server keeps read-only. */
+export function isLockedProfile(profile: ConnectionProfile): boolean {
+  return isLockedEnv(profile.env) || !!profile.shared?.serverReadOnly;
+}
+
+/** TEST / UAT: writes are allowed but confirmed. */
+export function confirmsWrites(env: EnvKind): boolean {
+  return env === 'test' || env === 'uat';
 }
 
 /**
@@ -101,6 +130,8 @@ interface ConnectionState {
   upsert: (profile: ConnectionProfile) => void;
   remove: (id: string) => void;
   setReadOnly: (id: string, readOnly: boolean) => void;
+  /** Replace the shared (server-side) profiles with the server's current list. */
+  setShared: (list: SharedProfileInfo[]) => void;
 }
 
 export const useConnectionStore = create<ConnectionState>()(
@@ -118,13 +149,32 @@ export const useConnectionStore = create<ConnectionState>()(
       remove: (id) => set((s) => ({ profiles: s.profiles.filter((p) => p.id !== id) })),
       setReadOnly: (id, readOnly) =>
         set((s) => ({
-          profiles: s.profiles.map((p) => (p.id === id ? { ...p, readOnly: readOnly || isLockedEnv(p.env) } : p)),
+          profiles: s.profiles.map((p) => (p.id === id ? { ...p, readOnly: readOnly || isLockedProfile(p) } : p)),
         })),
+      setShared: (list) =>
+        set((s) => {
+          const before = new Map(s.profiles.filter((p) => p.shared).map((p) => [p.id, p]));
+          const shared = list.map((info): ConnectionProfile => {
+            const id = `${SHARED_PREFIX}${info.id}`;
+            return {
+              id,
+              name: info.name,
+              uri: info.displayUri,
+              env: info.env,
+              // Starts locked; a writable one can be unlocked for this page session.
+              readOnly: info.readOnly || (before.get(id)?.readOnly ?? true),
+              shared: { id: info.id, serverReadOnly: info.readOnly },
+            };
+          });
+          return { profiles: [...s.profiles.filter((p) => !p.shared), ...shared] };
+        }),
     }),
     {
       name: 'litemongo.connections',
       version: 2,
       storage: createJSONStorage(() => localStorage),
+      // Shared profiles come from the server on every start; never stored here.
+      partialize: (s) => ({ profiles: s.profiles.filter((p) => !p.shared), defaultSeeded: s.defaultSeeded }),
       // Existing browsers (stored state from before the default existed) get it once too.
       onRehydrateStorage: () => (state) => {
         if (!state || !DEFAULT_PROFILE || state.defaultSeeded) return;
@@ -155,7 +205,11 @@ export function useProfile(id: string | null | undefined): ConnectionProfile | u
  * and PROD / CLIENT environments always win; the server enforces it too, this just keeps the UI honest.
  */
 export function contextFor(profile: ConnectionProfile, forceReadOnly = false): ConnectionContext {
-  return { uri: profile.uri, readOnly: forceReadOnly || profile.readOnly || isLockedEnv(profile.env) };
+  return {
+    uri: profile.uri,
+    ...(profile.shared ? { sharedProfile: profile.shared.id } : {}),
+    readOnly: forceReadOnly || profile.readOnly || isLockedProfile(profile),
+  };
 }
 
 export function newId(): string {

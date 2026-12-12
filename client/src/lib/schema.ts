@@ -14,6 +14,8 @@ export interface FieldDef {
   type?: string;
   description?: string;
   enum?: string[];
+  /** Meaning of each code value: `{ "ACTIVE": "Policy in force" }` (keys normally from `enum`). */
+  codes?: Record<string, string>;
   displayBadgeField?: string;
   /** Fields of the array's items (type: "array"). */
   items?: FieldMap;
@@ -329,4 +331,182 @@ export function orderFields(observed: string[], documented: FieldMap | undefined
   const rest = observed.filter((k) => !knownSet.has(k));
   const all = [...known, ...rest];
   return all.includes('_id') ? ['_id', ...all.filter((k) => k !== '_id')] : all;
+}
+
+// ---------------------------------------------------------------------------
+// Code dictionaries (meaning of each code value)
+// ---------------------------------------------------------------------------
+
+/** Field definition at `path` (name segments, no indices), if documented. */
+export function fieldDefAt(schema: CollectionSchema | undefined, path: string[]): FieldDef | undefined {
+  if (path.length === 0) return undefined;
+  const map = fieldMapAt(schema, path.slice(0, -1));
+  const def = map?.[path[path.length - 1] as string];
+  return isRecord(def) ? def : undefined;
+}
+
+/** Documented meaning of `value` for a field, if any. */
+export function codeMeaning(def: FieldDef | undefined, value: unknown): string | undefined {
+  if (!def || !isRecord(def.codes) || (typeof value !== 'string' && typeof value !== 'number')) return undefined;
+  const meaning = def.codes[String(value)];
+  return typeof meaning === 'string' && meaning ? meaning : undefined;
+}
+
+/** `CODE — meaning` lines for a field's codes (documented codes first, then any described-only ones). */
+export function codeLines(def: { enum?: string[] | undefined; codes?: Record<string, string> | undefined } | undefined): string[] {
+  if (!def) return [];
+  const codes = isRecord(def.codes) ? def.codes : {};
+  const keys = [...new Set([...(def.enum ?? []), ...Object.keys(codes)])];
+  return keys.map((k) => (codes[k] ? `${k} — ${codes[k]}` : k));
+}
+
+/** Enum + dictionary update: codes no longer allowed lose their meaning. */
+export function withCodes(def: FieldDef, values: string[], meanings: Record<string, string> = def.codes ?? {}): Partial<FieldDef> {
+  const codes: Record<string, string> = {};
+  for (const v of values) {
+    const m = meanings[v]?.trim();
+    if (m) codes[v] = m;
+  }
+  return { enum: values, codes: Object.keys(codes).length ? codes : undefined };
+}
+
+// ---------------------------------------------------------------------------
+// Sharing: schema bundle (JSON), Markdown docs, merge on import
+// ---------------------------------------------------------------------------
+
+/** Marker of a shared schema bundle (a slice of litemongo.config.json). */
+export const SCHEMA_BUNDLE_KIND = 'litemongo.schema';
+
+export interface SchemaBundle {
+  kind: typeof SCHEMA_BUNDLE_KIND;
+  version: 1;
+  exportedAt?: string;
+  schemas: Record<string, CollectionSchema>;
+}
+
+export function schemaBundle(schemas: Record<string, CollectionSchema>): SchemaBundle {
+  return { kind: SCHEMA_BUNDLE_KIND, version: 1, exportedAt: new Date().toISOString(), schemas };
+}
+
+/**
+ * Schemas from pasted text: a schema bundle, a whole litemongo.config.json
+ * (its `schemas`), or a bare `{ collection: schema }` map.
+ */
+export function parseSchemaShare(text: string): Record<string, CollectionSchema> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (err) {
+    throw new Error(`Not valid JSON: ${(err as Error).message}`);
+  }
+  if (!isRecord(parsed)) throw new Error('Expected a JSON object');
+  const looksLikeSchema = (v: unknown) =>
+    isRecord(v) && ['coreFields', 'idPaths', 'protectedCodePaths', 'foreignKeys', 'description', 'displayBadgeField'].some((k) => k in v);
+  const schemas = isRecord(parsed.schemas)
+    ? parsed.schemas
+    : Object.values(parsed).length > 0 && Object.values(parsed).every(looksLikeSchema)
+      ? parsed
+      : null;
+  if (!schemas) throw new Error('No schemas found: paste a shared schema, a litemongo.config.json or { "collection": { "coreFields": … } }');
+  for (const [name, s] of Object.entries(schemas)) {
+    if (!isRecord(s)) throw new Error(`schemas.${name} must be an object`);
+    if (s.coreFields !== undefined && !isRecord(s.coreFields)) throw new Error(`schemas.${name}.coreFields must be an object`);
+    for (const list of ['idPaths', 'protectedCodePaths'] as const) {
+      const v = s[list];
+      if (v !== undefined && (!Array.isArray(v) || v.some((x) => typeof x !== 'string'))) throw new Error(`schemas.${name}.${list} must be an array of strings`);
+    }
+  }
+  return schemas as Record<string, CollectionSchema>;
+}
+
+function mergeDefs(mine: FieldMap, theirs: FieldMap): FieldMap {
+  const out: FieldMap = { ...mine };
+  for (const [name, raw] of Object.entries(theirs)) {
+    if (!isRecord(raw)) continue;
+    const inc = raw as FieldDef;
+    if (!isRecord(out[name])) {
+      out[name] = structuredClone(inc);
+      continue;
+    }
+    const cur = out[name] as FieldDef;
+    const next: FieldDef = { ...cur };
+    if (!next.type && inc.type) next.type = inc.type;
+    if (!next.description && inc.description) next.description = inc.description;
+    if (!next.displayBadgeField && inc.displayBadgeField) next.displayBadgeField = inc.displayBadgeField;
+    if (inc.enum?.length) next.enum = [...new Set([...(cur.enum ?? []), ...inc.enum])];
+    if (isRecord(inc.codes)) {
+      const codes: Record<string, string> = { ...(isRecord(cur.codes) ? (cur.codes as Record<string, string>) : {}) };
+      for (const [k, v] of Object.entries(inc.codes)) if (!codes[k] && typeof v === 'string' && v) codes[k] = v;
+      if (Object.keys(codes).length) next.codes = codes;
+    }
+    if (isMap(inc.items)) next.items = mergeDefs(isMap(cur.items) ? cur.items : {}, inc.items);
+    if (isMap(inc.fields)) next.fields = mergeDefs(isMap(cur.fields) ? cur.fields : {}, inc.fields);
+    out[name] = next;
+  }
+  return out;
+}
+
+/**
+ * Merge a shared schema into mine: new fields, codes and meanings are added,
+ * gaps filled; whatever I already wrote (descriptions, meanings, roles) wins.
+ */
+export function mergeSchema(mine: CollectionSchema | undefined, theirs: CollectionSchema): CollectionSchema {
+  if (!mine) return structuredClone(theirs);
+  const union = (a?: string[], b?: string[]) => (a || b ? [...new Set([...(a ?? []), ...(b ?? [])])] : undefined);
+  const out: CollectionSchema = { ...mine };
+  if (!out.description && theirs.description) out.description = theirs.description;
+  if (!out.displayBadgeField && theirs.displayBadgeField) out.displayBadgeField = theirs.displayBadgeField;
+  const idPaths = union(mine.idPaths, theirs.idPaths);
+  if (idPaths) out.idPaths = idPaths;
+  const protectedCodePaths = union(mine.protectedCodePaths, theirs.protectedCodePaths);
+  if (protectedCodePaths) out.protectedCodePaths = protectedCodePaths;
+  if (theirs.foreignKeys) out.foreignKeys = { ...theirs.foreignKeys, ...mine.foreignKeys };
+  if (isRecord(theirs.coreFields)) out.coreFields = mergeDefs(fieldMapOf(mine), theirs.coreFields as FieldMap);
+  return out;
+}
+
+/** Field / code counts of a schema (for import previews and lists). */
+export function schemaStats(schema: CollectionSchema | undefined): { fields: number; codes: number; meanings: number } {
+  const flat = flattenFields(fieldMapOf(schema));
+  return {
+    fields: flat.length,
+    codes: flat.reduce((n, f) => n + (f.def.enum?.length ?? 0), 0),
+    meanings: flat.reduce((n, f) => n + Object.keys(isRecord(f.def.codes) ? f.def.codes : {}).length, 0),
+  };
+}
+
+const mdCell = (s: string) => s.replace(/\|/g, '\\|').replace(/\n/g, ' ');
+
+/** Human-readable docs of schemas: fields, roles, references and code dictionaries. */
+export function schemaMarkdown(schemas: Record<string, CollectionSchema>, title?: string): string {
+  const out: string[] = [];
+  if (title) out.push(`# ${title}`, '');
+  for (const [name, schema] of Object.entries(schemas)) {
+    out.push(`## ${name}`, '');
+    if (schema.description) out.push(schema.description, '');
+    if (schema.displayBadgeField) out.push(`Key field: \`${schema.displayBadgeField}\``, '');
+    const flat = flattenFields(fieldMapOf(schema));
+    if (flat.length) {
+      out.push('| Field | Type | Role | Description |', '| --- | --- | --- | --- |');
+      for (const f of flat) {
+        const role = [
+          schema.idPaths?.includes(f.configPath) ? 'ID' : '',
+          schema.protectedCodePaths?.includes(f.configPath) ? 'Code' : '',
+          schema.foreignKeys?.[f.configPath] ? `→ ${schema.foreignKeys[f.configPath]}` : '',
+        ].filter(Boolean).join(', ');
+        const type = f.def.type === 'array' && childMap(f.def) ? 'array of objects' : (f.def.type ?? '');
+        out.push(`| \`${f.configPath}\` | ${type} | ${mdCell(role)} | ${mdCell(f.def.description ?? '')} |`);
+      }
+      out.push('');
+    }
+    for (const f of flat) {
+      const lines = codeLines(f.def);
+      if (!lines.length) continue;
+      const codes = isRecord(f.def.codes) ? f.def.codes : {};
+      out.push(`### \`${name}.${f.configPath}\` codes`, '', '| Code | Meaning |', '| --- | --- |');
+      for (const k of [...new Set([...(f.def.enum ?? []), ...Object.keys(codes)])]) out.push(`| \`${k}\` | ${mdCell(codes[k] ?? '')} |`);
+      out.push('');
+    }
+  }
+  return out.join('\n').trimEnd() + '\n';
 }

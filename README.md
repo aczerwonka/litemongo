@@ -273,6 +273,30 @@ docker run -d --name litemongo -p 127.0.0.1:3001:3001 --read-only \
 
 > The application has no authentication of its own. Control access at the network level (SSH tunnel, security groups, VPN). Never expose it directly to the internet.
 
+### Shared TEST / UAT connections (web version only)
+
+By default every developer enters their own connection in their own browser and the server stores nothing. For **TEST and UAT** an administrator can instead define shared connections on the server, so nobody passes the test password around and it never travels between the browser and the server:
+
+```bash
+docker run -d --name litemongo -p 127.0.0.1:3001:3001 --read-only \
+  -e SHARED_PROFILES_FILE=/run/secrets/litemongo-profiles.json \
+  -v $PWD/litemongo-profiles.json:/run/secrets/litemongo-profiles.json:ro \
+  <registry>/litemongo:latest
+```
+
+```json
+[
+  { "id": "uat", "name": "UAT", "env": "uat", "uri": "mongodb://app_ro:…@uat-db:27017/insurance?authSource=admin" },
+  { "id": "test", "name": "Test", "env": "test", "uri": "mongodb+srv://app_rw:…@test.example.net/insurance", "readOnly": false }
+]
+```
+
+- `env` must be `test` or `uat`; any other value (PROD, CLIENT, DEV, LOCAL) stops the server from starting.
+- `readOnly` defaults to `true`; with `false`, users can unlock writes in the UI (with a confirmation).
+- Browsers get `GET /api/shared-profiles` (id, name, env, URI **without the password**) and send `X-Mongo-Profile: <id>` instead of `X-Mongo-URI`. Shared profiles show ⇆ / SHARED in the UI, are never stored in the browser and cannot be edited there.
+- Anyone who can reach the port can use these connections: restrict access at the network level, and prefer a database user with the `read` role. Query results still travel unencrypted over plain HTTP — use an SSH/SSM tunnel or HTTPS in front.
+- The desktop (Electron) app ignores these variables.
+
 ## 7. Environment variables
 
 | Variable | Default | Description |
@@ -280,6 +304,8 @@ docker run -d --name litemongo -p 127.0.0.1:3001:3001 --read-only \
 | `PORT` | `3001` | Listen port |
 | `HOST` | `0.0.0.0` | Listen interface (`127.0.0.1` = local only) |
 | `FORCE_READ_ONLY` | `false` | `true` blocks all write operations regardless of UI settings |
+| `SHARED_PROFILES` | — | JSON array of shared TEST / UAT connections (see “Shared TEST / UAT connections”) |
+| `SHARED_PROFILES_FILE` | — | Path to a JSON file with the same array (e.g. a mounted secret); not together with `SHARED_PROFILES` |
 | `LOG_LEVEL` | `info` | Fastify log level |
 | `LITEMONGO_CONFIG` | — | Path to `litemongo.config.json` for the MCP server |
 | `CLIENT_DIST` | `client/dist` | Alternative path to the built frontend |

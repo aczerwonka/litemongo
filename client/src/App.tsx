@@ -9,7 +9,7 @@ import { Button, Toaster, useServerInfo } from './components/ui';
 import { useHotkeys, type Hotkeys } from './hooks/useHotkeys';
 import { useActiveTab, useTabStore, visibleTabs } from './store/useTabStore';
 import { DEFAULT_PROFILE, useConnectionStore } from './store/useConnectionStore';
-import { defaultDbFromUri } from './lib/api';
+import { api, defaultDbFromUri } from './lib/api';
 import { nextThemeMode, useResolvedTheme, useThemeStore, type ThemeMode } from './store/useThemeStore';
 import { useUiStore } from './store/useUiStore';
 import { saveConfigFile, startConfigAutosave, useConfigFile } from './lib/configFile';
@@ -29,6 +29,14 @@ export default function App() {
   const configFile = useConfigFile();
 
   useEffect(() => startConfigAutosave(), []);
+
+  // Shared TEST / UAT connections the server's administrator configured (web version; none on desktop).
+  useEffect(() => {
+    api
+      .sharedProfiles()
+      .then(({ profiles }) => useConnectionStore.getState().setShared(profiles))
+      .catch(() => undefined); // older server without the endpoint: browser profiles only
+  }, []);
 
   // Dev convenience: tabs without a connection start on the pre-filled local Docker profile.
   useEffect(() => {
@@ -127,8 +135,8 @@ export default function App() {
           <Button variant="ghost" onClick={cycleTheme} title="Theme: system → light → dark (Alt+D)" aria-label={`Theme: ${themeMode}`}>
             {THEME_LABEL[themeMode]}
           </Button>
-          <Button variant="ghost" onClick={() => setHelpOpen(true)} title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">
-            ⌨
+          <Button variant="ghost" onClick={() => setHelpOpen(true)} title="Help and keyboard shortcuts (?)" aria-label="Help">
+            ? Help
           </Button>
         </div>
       </header>

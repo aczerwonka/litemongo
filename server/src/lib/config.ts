@@ -49,6 +49,12 @@ export interface WorkspaceConfig {
   version?: string;
   workspaceName?: string;
   schemas?: Record<string, CollectionSchema>;
+  /**
+   * Schemas of individual connections, keyed by connection profile id (the name
+   * also matches a connection on another machine). A collection listed here
+   * replaces the global `schemas` entry while that connection is used.
+   */
+  connectionSchemas?: Record<string, { name: string; schemas: Record<string, CollectionSchema> }>;
   relationBlueprints?: RelationBlueprint[];
   renumberingRules?: RenumberingRules;
   queryPresets?: unknown[];

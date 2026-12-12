@@ -7,11 +7,11 @@ import { contextFor, useProfile } from '../store/useConnectionStore';
 import { usePaneSize } from '../store/useLayoutStore';
 import { useTabStore, type QueryTab } from '../store/useTabStore';
 import { useSchemas } from '../store/useWorkspaceStore';
-import { BadgeToggle, DataViewer } from './DataViewer';
-import { badgesOn } from '../store/useViewPrefsStore';
+import { DataViewer } from './DataViewer';
 import { focusEditor, JsonEditor } from './JsonEditor';
 import { Splitter } from './Splitter';
 import { Button, inputClass, useServerInfo } from './ui';
+import { HelpTip } from './Help';
 
 /**
  * Free-query mode: a mongosh-like script (`db.policies.find({ … }).sort(…)`,
@@ -131,7 +131,7 @@ export function ScriptWorkspace({ tab, active }: { tab: QueryTab; active: boolea
       setRun((r) => ({ ...r, running: false }));
       push('error', e.message || 'Script worker crashed');
     };
-    worker.postMessage({ type: 'run', script: tab.script, db, uri: conn.uri, readOnly: conn.readOnly, displayLimit: tab.limit });
+    worker.postMessage({ type: 'run', script: tab.script, db, uri: conn.uri, sharedProfile: conn.sharedProfile, readOnly: conn.readOnly, displayLimit: tab.limit });
   };
 
   useHotkeys({
@@ -146,6 +146,7 @@ export function ScriptWorkspace({ tab, active }: { tab: QueryTab; active: boolea
     <div className="flex min-h-0 flex-1 flex-col gap-2 p-3">
       <div className="flex flex-wrap items-center gap-2">
         <ModeSwitch tab={tab} />
+        <HelpTip id="script" />
         <span className="font-mono text-sm text-zinc-300">
           db = <span className="text-zinc-50">{db ?? '(no database)'}</span>
         </span>
@@ -203,7 +204,6 @@ export function ScriptWorkspace({ tab, active }: { tab: QueryTab; active: boolea
             </button>
           ))}
         </div>
-        <BadgeToggle on={badgesOn(tab, view)} onChange={(on) => updateTab(tab.id, { badges: { ...tab.badges, [view]: on } })} />
         {result?.kind === 'docs' && (
           <span className="text-zinc-400">
             {result.label} · {result.docs.length} document{result.docs.length === 1 ? '' : 's'}
@@ -226,7 +226,6 @@ export function ScriptWorkspace({ tab, active }: { tab: QueryTab; active: boolea
             onSelectionChange={setSelection}
             hiddenSections={[]}
             onHiddenSectionsChange={() => {}}
-            badges={badgesOn(tab, view)}
           />
         ) : (
           <div className="p-4 text-sm text-zinc-500">

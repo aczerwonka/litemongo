@@ -13,6 +13,7 @@ import { childMap, fieldMapOf, flattenFields, mergeFields, withFieldPatch, type 
 import { useSchemas, useWorkspaceStore } from '../store/useWorkspaceStore';
 import type { EjsonDoc } from '../types';
 import { Button, inputClass, toast } from './ui';
+import { HelpTip } from './Help';
 
 /** Documents scanned per field at most (the server caps distinct at 100k). */
 const CAPS = [10_000, 50_000, 100_000] as const;
@@ -138,6 +139,7 @@ export function ValueScanDrawer({
     >
       <div className="flex items-center gap-2 border-b border-zinc-800 px-4 py-3">
         <h2 className="text-base font-semibold">Value suggestions</h2>
+        <HelpTip id="values" />
         <span className="truncate font-mono text-sm text-zinc-400">
           {db}.{collection}
         </span>

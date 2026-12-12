@@ -3,7 +3,7 @@ import { classify, pretty } from '../lib/ejson';
 import { collectPathValues } from '../lib/paths';
 import type { CollectionSchema, EjsonDoc, Recipe, RecipeNode, RecipeRunResponse, RecipeStep } from '../types';
 import { DocTree } from './DocTree';
-import { CodeBadge, Compact } from './values';
+import { KeyValue, Compact } from './values';
 
 /**
  * Presentations of a recipe run:
@@ -125,7 +125,7 @@ function DossierCard({ recipe, step, node, schemas, index }: { recipe: Recipe; s
         <span className="text-xs text-zinc-500 tabular-nums">#{index}</span>
         <h3 className="text-base font-semibold text-zinc-50">{titleOf(step, node, schemas)}</h3>
         {subtitle && <span className="text-sm text-zinc-400">{text(valueAt(node.doc, subtitle))}</span>}
-        {badge && valueAt(node.doc, badge) !== undefined && <CodeBadge value={valueAt(node.doc, badge)} title={badge} />}
+        {badge && valueAt(node.doc, badge) !== undefined && <KeyValue value={valueAt(node.doc, badge)} title={badge} />}
         <span className="ml-auto font-mono text-[11px] text-zinc-500">
           {step.collection} · {text(node.doc._id)}
         </span>
@@ -211,7 +211,7 @@ function Chip({ recipe, step, node, schemas }: { recipe: Recipe; step: RecipeSte
     .join('\n');
   return (
     <span className={`inline-flex items-center gap-1.5 rounded-full border bg-zinc-950 px-2 py-0.5 text-xs ${color.border}`} title={tip}>
-      {badge && valueAt(node.doc, badge) !== undefined && <CodeBadge value={valueAt(node.doc, badge)} title={badge} />}
+      {badge && valueAt(node.doc, badge) !== undefined && <KeyValue value={valueAt(node.doc, badge)} title={badge} />}
       <span className="text-zinc-100">{titleOf(step, node, schemas)}</span>
       {subtitle && <span className="text-zinc-500">{text(valueAt(node.doc, subtitle))}</span>}
     </span>
@@ -227,7 +227,7 @@ function MiniCard({ recipe, step, node, schemas }: { recipe: Recipe; step: Recip
       <div className="flex flex-wrap items-baseline gap-1.5">
         <span className="font-semibold text-zinc-100">{titleOf(step, node, schemas)}</span>
         {subtitle && <span className="text-zinc-500">{text(valueAt(node.doc, subtitle))}</span>}
-        {badge && valueAt(node.doc, badge) !== undefined && <CodeBadge value={valueAt(node.doc, badge)} title={badge} />}
+        {badge && valueAt(node.doc, badge) !== undefined && <KeyValue value={valueAt(node.doc, badge)} title={badge} />}
       </div>
       <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5">
         {fieldsOf(step, node.doc).map((f) => (
@@ -287,7 +287,7 @@ function StepTable({ recipe, step, nodes, schemas }: { recipe: Recipe; step: Rec
           {nodes.map((n, i) => (
             <tr key={i} className="border-t border-zinc-800 align-top hover:bg-zinc-900/60">
               <td className="px-2 py-1 font-medium whitespace-nowrap text-zinc-100">{titleOf(step, n, schemas)}</td>
-              {badge && <td className="px-2 py-1">{valueAt(n.doc, badge) !== undefined && <CodeBadge value={valueAt(n.doc, badge)} title={badge} />}</td>}
+              {badge && <td className="px-2 py-1">{valueAt(n.doc, badge) !== undefined && <KeyValue value={valueAt(n.doc, badge)} title={badge} />}</td>}
               {fields.map((f) => (
                 <td key={f} className="max-w-64 truncate px-2 py-1">
                   <FieldValue doc={n.doc} path={f} collection={step.collection} schemas={schemas} />
@@ -330,7 +330,7 @@ export function BoardView({ recipe, result, schemas, groupBy }: ViewProps & { gr
       {columns.map(([key, nodes]) => (
         <section key={key} className="flex w-72 shrink-0 flex-col rounded-lg border border-zinc-800 bg-zinc-900/40">
           <h3 className="flex items-center gap-2 border-b border-zinc-800 px-3 py-2 text-sm font-semibold text-zinc-200">
-            <CodeBadge value={key} title={groupBy} />
+            <KeyValue value={key} title={groupBy} />
             <span className="ml-auto text-xs font-normal text-zinc-500 tabular-nums">{nodes.length}</span>
           </h3>
           <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2">

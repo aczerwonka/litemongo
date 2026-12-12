@@ -8,17 +8,16 @@ import {
 } from '@tanstack/react-table';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { classify } from '../lib/ejson';
-import { fieldMapAt, orderFields } from '../lib/schema';
+import { codeLines, fieldMapAt, orderFields } from '../lib/schema';
 import { arrangeColumns, columnsKey, moveColumn, useColumnsControl } from '../store/useColumnPrefs';
 import { useUiStore } from '../store/useUiStore';
-import { useBadges } from '../store/useViewPrefsStore';
 import { badgeFieldFor, useWorkspaceStore, type BadgeTarget } from '../store/useWorkspaceStore';
 import type { CollectionSchema, EjsonDoc, MasterDetailNode, RelationLevel } from '../types';
 import { DistinctButton, type DistinctScan } from './DistinctPopover';
 import { DocActionsContext } from './DocumentActions';
 import { DocTree } from './DocTree';
 import { ColumnMenu } from './ColumnMenu';
-import { CodeBadge, Compact, compareEjson } from './values';
+import { KeyValue, Compact, compareEjson, KeyList } from './values';
 
 /**
  * Keyboard-navigable data grid shared by the Flat Table and every pane of the
@@ -104,7 +103,7 @@ export interface GridProps {
   selection?: Set<number> | undefined;
   onSelectionChange?: ((selection: Set<number>) => void) | undefined;
   scanDistinct?: DistinctScan | undefined;
-  /** Leading badge column with its field picker (default true). */
+  /** Leading key-field column when the key field is not a column itself (default true). */
   showBadge?: boolean;
   /** Enter / click unfolds the row into a document tree below it. */
   inlineTree?: boolean;
@@ -168,7 +167,6 @@ export function Grid({
     if (separated && theadRef.current) setHeadHeight(Math.floor(theadRef.current.getBoundingClientRect().height) - 1);
   });
   const setBadgeField = useWorkspaceStore((s) => s.setBadgeField);
-  const badgesOn = useBadges();
   const openLink = useUiStore((s) => s.openLink);
   const schema = schemas[source.collection];
   const documented = useMemo(() => fieldMapAt(schema, source.arrayPath), [schema, source.arrayPath]);
@@ -199,7 +197,9 @@ export function Grid({
     const ordered = orderFields(observed, documented);
     const childCollections = [...new Set(rows.flatMap((r) => Object.keys(r.node?.children ?? {})))];
     // Natural order: linked-collection columns, then fields (schema first). The tab's prefs reorder / hide.
-    const natural = [...childCollections.map((c) => `__child_${c}`), ...ordered];
+    // The key field (e.g. code, policyNumber) leads, so rows read by their name first.
+    const key = source.badgeField && ordered.includes(source.badgeField) ? source.badgeField : undefined;
+    const natural = [...(key ? [key] : []), ...childCollections.map((c) => `__child_${c}`), ...ordered.filter((f) => f !== key)];
     const arranged = arrangeColumns(natural, pref);
     let fieldCount = 0;
     const visible = arranged.visible.filter((id) => id.startsWith('__child_') || ++fieldCount <= maxColumns);
@@ -208,7 +208,7 @@ export function Grid({
       allColumns: arranged.ordered,
       badgeOptions: ordered.filter((k) => scalarish.has(k)),
     };
-  }, [docs, rows, documented, maxColumns, pref]);
+  }, [docs, rows, documented, maxColumns, pref, source.badgeField]);
 
   const toggleSelected = (index: number) => {
     if (!selection || !onSelectionChange) return;
@@ -283,31 +283,16 @@ export function Grid({
         ),
       });
     }
-    if (showBadge && badgesOn) {
+    // Key field already a column: no extra key column, that column is emphasised instead.
+    if (showBadge && source.badgeField && !columnIds.includes(source.badgeField)) {
       cols.push({
         id: '__badge',
         accessorFn: (r) => (source.badgeField ? r.doc[source.badgeField] : undefined),
         sortingFn: (a, b, id) => compareEjson(a.getValue(id), b.getValue(id)),
-        header: () => (
-          <select
-            // No title tooltip: it popped up over the grid whenever scrolling left the cursor on the header.
-            aria-label="Badge field"
-            className="rounded border border-indigo-800 bg-indigo-950 px-1 py-0 font-mono text-[11px] font-normal text-indigo-200"
-            value={source.badgeField ?? ''}
-            onClick={(e) => e.stopPropagation()}
-            onChange={(e) => setBadgeField(source.badgeTarget, e.target.value || null)}
-          >
-            <option value="">badge: none</option>
-            {[...new Set([...(source.badgeField ? [source.badgeField] : []), ...badgeOptions])].map((f) => (
-              <option key={f} value={f}>
-                badge: {f}
-              </option>
-            ))}
-          </select>
-        ),
+        header: () => <span className="font-normal text-zinc-400">{source.badgeField}</span>,
         cell: ({ getValue }) => {
           const v = getValue();
-          return source.badgeField && v !== undefined ? <CodeBadge value={v} title={source.badgeField} /> : null;
+          return v !== undefined ? <KeyValue value={v} title={source.badgeField} /> : null;
         },
       });
     }
@@ -320,10 +305,11 @@ export function Grid({
           const list = row.original.node?.children[child] ?? [];
           const field = relationBadge(child, schemas, levels, list[0]?.doc);
           return (
-            <span className="inline-flex items-center gap-1">
+            <span className="inline-flex items-center gap-1.5">
               <span className={list.length ? 'text-emerald-400' : 'text-zinc-600'}>{getValue<number>()}</span>
-              {field && list.slice(0, 3).map((n, i) => <CodeBadge key={i} value={n.doc[field]} title={`${child}.${field}`} />)}
-              {badgesOn && field && list.length > 3 && <span className="text-xs text-zinc-500">+{list.length - 3}</span>}
+              {field && list.length > 0 && (
+                <KeyList values={list.map((n) => n.doc[field])} title={`${child}.${field}`} max={2} />
+              )}
             </span>
           );
         },
@@ -333,7 +319,7 @@ export function Grid({
       const def = documented?.[field];
       const path = [...source.arrayPath, field].join('.');
       const hint = def
-        ? [def.type, def.description, def.enum?.length ? `Values: ${def.enum.join(', ')}` : ''].filter(Boolean).join(' — ')
+        ? [def.type, def.description, codeLines(def).length ? `Values:\n${codeLines(def).join('\n')}` : ''].filter(Boolean).join(' — ')
         : 'Not documented in the schema';
       cols.push({
         id: field,
@@ -342,6 +328,11 @@ export function Grid({
         header: () => (
           <span className="group/th inline-flex items-center" title={hint}>
             <span className={def ? '' : 'font-normal text-zinc-400 italic'}>{field}</span>
+            {field === source.badgeField && (
+              <span className="ml-1 font-sans text-[10px] font-normal text-zinc-500" title="Key field: names these rows elsewhere (⚙ to change)">
+                key
+              </span>
+            )}
             <span className="opacity-30 group-hover/th:opacity-100 focus-within:opacity-100">
               <DistinctButton path={field} docs={docs} scan={source.arrayPath.length === 0 ? scanDistinct : undefined} />
               <button
@@ -361,11 +352,9 @@ export function Grid({
         ),
         cell: ({ getValue }) => {
           const v = getValue();
-          return v === undefined ? (
-            <span className="text-zinc-700">—</span>
-          ) : (
-            <Compact value={v} schema={schema} path={[...source.arrayPath, field]} />
-          );
+          if (v === undefined) return <span className="text-zinc-700">—</span>;
+          const compact = <Compact value={v} schema={schema} path={[...source.arrayPath, field]} />;
+          return field === source.badgeField ? <span className="font-semibold [&_*]:text-zinc-50">{compact}</span> : compact;
         },
       });
     };
@@ -380,7 +369,6 @@ export function Grid({
     docActions,
     rows,
     showBadge,
-    badgesOn,
     source,
     badgeOptions,
     columnIds,
@@ -550,7 +538,16 @@ export function Grid({
                   {hi === 0 && columnsControl ? (
                     // Column chooser in the first header cell; rendered here (not in the column def) so it keeps its state.
                     <span className="mr-1 inline-flex align-middle">
-                      <ColumnMenu columns={allColumns} hidden={new Set(pref?.hidden ?? [])} onChange={(next) => columnsControl.set(prefKey, next)} />
+                      <ColumnMenu
+                        columns={allColumns}
+                        hidden={new Set(pref?.hidden ?? [])}
+                        onChange={(next) => columnsControl.set(prefKey, next)}
+                        keyField={{
+                          value: source.badgeField,
+                          options: [...new Set([...(source.badgeField ? [source.badgeField] : []), ...badgeOptions])],
+                          onChange: (f) => setBadgeField(source.badgeTarget, f),
+                        }}
+                      />
                     </span>
                   ) : null}
                   {flexRender(h.column.columnDef.header, h.getContext())}

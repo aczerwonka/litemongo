@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { classify } from '../lib/ejson';
 import type { CollectionSchema, EjsonDoc, MasterDetailNode } from '../types';
-import { CodeBadge, Compact, Scalar } from './values';
+import { KeyValue, Compact, Scalar } from './values';
 
 export function DocTree({
   doc,
@@ -35,7 +35,7 @@ export function DocTree({
         </button>
         {depth > 0 && <span className="text-xs text-zinc-500">{collection}</span>}
         <Scalar value={doc._id} />
-        {badgeField && doc[badgeField] !== undefined && <CodeBadge value={doc[badgeField]} title={badgeField} />}
+        {badgeField && doc[badgeField] !== undefined && <KeyValue value={doc[badgeField]} title={badgeField} />}
         {children.map(([c, list]) => (
           <span key={c} className="text-xs text-zinc-500">
             · {c} ({list.length})

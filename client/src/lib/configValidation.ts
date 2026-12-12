@@ -22,7 +22,7 @@ export interface ValidationResult {
   ok: boolean;
 }
 
-const TOP_LEVEL = new Set(['version', 'workspaceName', 'schemas', 'relationBlueprints', 'renumberingRules', 'queryPresets', 'recipes']);
+const TOP_LEVEL = new Set(['version', 'workspaceName', 'schemas', 'connectionSchemas', 'relationBlueprints', 'renumberingRules', 'queryPresets', 'recipes']);
 const STRATEGIES = new Set(['SUFFIX_TIMESTAMP', 'UUID_SHORT', 'KEEP', 'OFFSET']);
 const KNOWN_TYPES = new Set<string>(FIELD_TYPES);
 
@@ -74,34 +74,48 @@ export function validateConfig(cfg: unknown): ConfigIssue[] {
   if (cfg.workspaceName !== undefined && typeof cfg.workspaceName !== 'string') error('workspaceName', 'must be a string');
   if (cfg.version !== undefined && typeof cfg.version !== 'string') error('version', 'must be a string');
 
-  // schemas
-  if (cfg.schemas !== undefined) {
-    if (!isRecord(cfg.schemas)) error('schemas', 'must be an object keyed by collection name');
-    else {
-      for (const [coll, schema] of Object.entries(cfg.schemas)) {
-        const base = `schemas.${coll}`;
-        if (!isRecord(schema)) {
-          error(base, 'must be an object');
-          continue;
-        }
-        if (schema.description !== undefined && typeof schema.description !== 'string') error(`${base}.description`, 'must be a string');
-        if (schema.displayBadgeField !== undefined && typeof schema.displayBadgeField !== 'string') error(`${base}.displayBadgeField`, 'must be a string');
-        stringList(schema.idPaths, `${base}.idPaths`);
-        stringList(schema.protectedCodePaths, `${base}.protectedCodePaths`);
-        if (schema.foreignKeys !== undefined) {
-          if (!isRecord(schema.foreignKeys)) error(`${base}.foreignKeys`, 'must be an object { localPath: "collection.path" }');
-          else
-            for (const [p, target] of Object.entries(schema.foreignKeys)) {
-              if (typeof target !== 'string' || !/^[^.]+\..+/.test(target)) error(`${base}.foreignKeys.${p}`, 'must be "collection.path"');
-            }
-        }
-        if (schema.coreFields !== undefined) {
-          if (!isRecord(schema.coreFields)) error(`${base}.coreFields`, 'must be an object of field definitions');
-          else validateFields(schema.coreFields, `${base}.coreFields`, error, warn);
-        }
+  // schemas (global) and connectionSchemas (own schemas of single connections)
+  const validateSchemaMap = (map: unknown, at: string) => {
+    if (!isRecord(map)) {
+      error(at, 'must be an object keyed by collection name');
+      return;
+    }
+    for (const [coll, schema] of Object.entries(map)) {
+      const base = `${at}.${coll}`;
+      if (!isRecord(schema)) {
+        error(base, 'must be an object');
+        continue;
+      }
+      if (schema.description !== undefined && typeof schema.description !== 'string') error(`${base}.description`, 'must be a string');
+      if (schema.displayBadgeField !== undefined && typeof schema.displayBadgeField !== 'string') error(`${base}.displayBadgeField`, 'must be a string');
+      stringList(schema.idPaths, `${base}.idPaths`);
+      stringList(schema.protectedCodePaths, `${base}.protectedCodePaths`);
+      if (schema.foreignKeys !== undefined) {
+        if (!isRecord(schema.foreignKeys)) error(`${base}.foreignKeys`, 'must be an object { localPath: "collection.path" }');
+        else
+          for (const [p, target] of Object.entries(schema.foreignKeys)) {
+            if (typeof target !== 'string' || !/^[^.]+\..+/.test(target)) error(`${base}.foreignKeys.${p}`, 'must be "collection.path"');
+          }
+      }
+      if (schema.coreFields !== undefined) {
+        if (!isRecord(schema.coreFields)) error(`${base}.coreFields`, 'must be an object of field definitions');
+        else validateFields(schema.coreFields, `${base}.coreFields`, error, warn);
       }
     }
+  };
+  if (cfg.schemas !== undefined) validateSchemaMap(cfg.schemas, 'schemas');
+  if (cfg.connectionSchemas !== undefined) {
+    if (!isRecord(cfg.connectionSchemas)) error('connectionSchemas', 'must be an object keyed by connection id');
+    else
+      for (const [id, entry] of Object.entries(cfg.connectionSchemas)) {
+        if (!isRecord(entry)) error(`connectionSchemas.${id}`, 'must be { name, schemas }');
+        else {
+          if (typeof entry.name !== 'string') error(`connectionSchemas.${id}.name`, 'must be the connection name');
+          validateSchemaMap(entry.schemas, `connectionSchemas.${id}.schemas`);
+        }
+      }
   }
+
 
   // relationBlueprints
   const blueprintIds = new Set<string>();
@@ -216,6 +230,13 @@ function validateFields(
     }
     if (def.enum !== undefined && (!Array.isArray(def.enum) || def.enum.some((v) => typeof v !== 'string'))) error(`${p}.enum`, 'must be an array of strings');
     if (def.description !== undefined && typeof def.description !== 'string') error(`${p}.description`, 'must be a string');
+    if (def.codes !== undefined) {
+      if (!isRecord(def.codes) || Object.values(def.codes).some((v) => typeof v !== 'string')) error(`${p}.codes`, 'must map code values to their meaning: { "CODE": "meaning" }');
+      else if (Array.isArray(def.enum)) {
+        const unknown = Object.keys(def.codes).filter((k) => !(def.enum as unknown[]).includes(k));
+        if (unknown.length) warn(`${p}.codes`, `describes codes missing from "enum": ${unknown.join(', ')}`);
+      }
+    }
     if (def.items !== undefined) {
       if (!isRecord(def.items)) error(`${p}.items`, 'must be an object of field definitions');
       else validateFields(def.items, `${p}.items`, error, warn);

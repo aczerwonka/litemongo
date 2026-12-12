@@ -8,6 +8,7 @@ import {
   COLLECTION_METHODS,
   complete,
   CURSOR_METHODS,
+  codesDoc,
   DB_METHODS,
   type QueryKind,
   type SchemaField,
@@ -17,7 +18,7 @@ import { fieldMapOf, mergeFields, type FieldMap } from '../lib/schema';
 import { analyzeCursor, keysAround } from '../lib/queryContext';
 import { describeType, exprStartBefore, referencedCollections, ScriptTyper, type ScriptType } from '../lib/scriptTypes';
 import { KEYWORDS, MEMBERS, NAMESPACES, STATEMENTS, type JsKind, type JsMember } from '../lib/jsCatalog';
-import { useWorkspaceStore } from '../store/useWorkspaceStore';
+import { activeConnectionId, effectiveSchemas, useWorkspaceStore } from '../store/useWorkspaceStore';
 
 /**
  * Monaco completion for MQL, driven by the application-level schema registry
@@ -64,6 +65,7 @@ export function flattenSchema(coreFields: unknown): SchemaField[] {
         ...(typeof d.type === 'string' ? { type: d.type } : {}),
         ...(typeof d.description === 'string' ? { description: d.description } : {}),
         ...(enumValues ? { enum: enumValues } : {}),
+        ...(isRecord(d.codes) ? { codes: Object.fromEntries(Object.entries(d.codes).filter((e): e is [string, string] => typeof e[1] === 'string')) } : {}),
         isArray: d.type === 'array',
         ...(isRecord(d.items) && Object.keys(d.items).length > 0 ? { hasItems: true } : {}),
       });
@@ -81,7 +83,7 @@ const registered = new Set<string>();
 /** Documented fields merged with sampled ones (documented definitions win). */
 async function fieldsFor(ctx: CompletionContext, collection: string | null, wait: boolean): Promise<SchemaField[]> {
   if (!collection) return [];
-  const documented = fieldMapOf(useWorkspaceStore.getState().config.schemas?.[collection]);
+  const documented = fieldMapOf(effectiveSchemas(useWorkspaceStore.getState().config, activeConnectionId())[collection]);
   let sampled: FieldMap | undefined;
   if (ctx.conn && ctx.db) {
     sampled = peekSampledFields(ctx.conn, ctx.db, collection);
@@ -205,7 +207,7 @@ function membersOf(kind: JsKind): JsMember[] {
 }
 
 function fieldDoc(f: SchemaField): string | undefined {
-  return [f.description, f.enum?.length ? `Codes: ${f.enum.join(', ')}` : ''].filter(Boolean).join('\n\n') || undefined;
+  return [f.description, codesDoc(f)].filter(Boolean).join('\n\n') || undefined;
 }
 
 function fieldDetail(f: SchemaField): string | undefined {
@@ -348,7 +350,7 @@ async function provideScript(
         label: code,
         kind: documented.has(code) ? 'enum' : 'value',
         insertText: `${quote}${code.replace(/\\/g, '\\\\').replace(new RegExp(quote, 'g'), `\\${quote}`)}${quote}`,
-        detail: documented.has(code) ? def.path.join('.') : `${def.path.join('.')} · seen in data`,
+        detail: documented.has(code) ? (def.codes?.[code] ? `${def.codes[code]} · ${def.path.join('.')}` : def.path.join('.')) : `${def.path.join('.')} · seen in data`,
         sortText: documented.has(code) ? `0${code}` : `1${String(i).padStart(4, '0')}`,
       }));
       return { suggestions: toItems(items, model, position, cmp[2] as string, quote) };
@@ -427,7 +429,7 @@ async function provideHover(model: monaco.editor.ITextModel, position: monaco.Po
   const def = typer.fieldOf(t);
   const lines = [`\`${describeType(t)}\`${def?.type && !def.isArray ? ` : ${def.type}` : ''}`];
   if (def?.description) lines.push(def.description);
-  if (def?.enum?.length) lines.push(`Codes: ${def.enum.map((c) => `\`${c}\``).join(', ')}`);
+  if (def?.enum?.length) lines.push(def.codes && Object.keys(def.codes).length ? codesDoc(def) : `Codes: ${def.enum.map((c) => `\`${c}\``).join(', ')}`);
   else if (def?.values?.length) lines.push(`Seen in data: ${def.values.slice(0, 20).map((c) => `\`${c}\``).join(', ')}${def.values.length > 20 ? ', …' : ''}`);
   if (t.t === 'value') {
     const kids = typer.children({ ...t, array: false });

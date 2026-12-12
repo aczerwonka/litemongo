@@ -2,11 +2,12 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, defaultDbFromUri } from '../lib/api';
 import { connect, disconnect, reconnectIfChanged } from '../lib/connections';
-import { contextFor, ENV_STYLES, useConnectionStore, type ConnectionProfile } from '../store/useConnectionStore';
+import { contextFor, ENV_STYLES, isLockedProfile, useConnectionStore, type ConnectionProfile } from '../store/useConnectionStore';
 import { useLive, useSessionStore } from '../store/useSessionStore';
 import { useActiveTab, useTabStore } from '../store/useTabStore';
 import { ConnectionDialog } from './ConnectionDialog';
 import { Button, ErrorBox, inputClass, useServerInfo } from './ui';
+import { HelpTip } from './Help';
 
 /**
  * Connection tree: every profile can be connected / disconnected on its own;
@@ -28,7 +29,7 @@ export function Sidebar() {
   return (
     <aside className="flex w-64 shrink-0 flex-col border-r border-zinc-800 bg-zinc-900/40">
       <div className="flex items-center justify-between px-3 pt-3 pb-1">
-        <span className="text-xs font-semibold tracking-wide text-zinc-500 uppercase">Connections</span>
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide text-zinc-500 uppercase">Connections <HelpTip id="connections" /></span>
         <Button variant="ghost" className="px-1.5 py-0" onClick={() => setEditing('new')} aria-label="Add connection" title="Add connection">
           +
         </Button>
@@ -107,8 +108,13 @@ function ConnectionNode({ profile: p, onEdit, onDelete }: { profile: ConnectionP
           <span className="w-3 shrink-0 text-[10px] text-zinc-500">{connected ? (collapsed ? '▸' : '▾') : ''}</span>
           <StatusDot status={live?.status} dot={style.dot} border={style.border} />
           <span className="truncate">{p.name}</span>
+          {p.shared && (
+            <span title="Shared connection: credentials are kept on the LiteMongo server, not in this browser" className="text-[10px] text-zinc-500">
+              ⇆
+            </span>
+          )}
           <span className={`ml-auto text-[10px] font-semibold ${connected ? style.text : 'text-zinc-600'}`}>{style.label}</span>
-          {(p.readOnly || style.locked) && <span title="Read-only" className="text-xs">🔒</span>}
+          {(p.readOnly || isLockedProfile(p)) && <span title="Read-only" className="text-xs">🔒</span>}
         </button>
         {connected ? (
           <button
@@ -132,24 +138,28 @@ function ConnectionNode({ profile: p, onEdit, onDelete }: { profile: ConnectionP
             ▶
           </button>
         )}
-        <button
-          type="button"
-          className="hidden px-1 text-xs text-zinc-500 group-hover:block hover:text-zinc-200"
-          onClick={onEdit}
-          aria-label={`Edit ${p.name}`}
-          title="Edit"
-        >
-          ✎
-        </button>
-        <button
-          type="button"
-          className="hidden px-1 text-xs text-zinc-500 group-hover:block hover:text-red-400"
-          onClick={onDelete}
-          aria-label={`Delete ${p.name}`}
-          title="Delete"
-        >
-          🗑
-        </button>
+        {!p.shared && (
+          <>
+            <button
+              type="button"
+              className="hidden px-1 text-xs text-zinc-500 group-hover:block hover:text-zinc-200"
+              onClick={onEdit}
+              aria-label={`Edit ${p.name}`}
+              title="Edit"
+            >
+              ✎
+            </button>
+            <button
+              type="button"
+              className="hidden px-1 text-xs text-zinc-500 group-hover:block hover:text-red-400"
+              onClick={onDelete}
+              aria-label={`Delete ${p.name}`}
+              title="Delete"
+            >
+              🗑
+            </button>
+          </>
+        )}
       </div>
       {live?.status === 'error' && <div className="truncate px-7 text-xs text-red-400" title={live.error}>{live.error}</div>}
       {connected && !collapsed && <Browser profile={p} />}

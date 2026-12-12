@@ -1,5 +1,6 @@
 import { comboLabel } from '../hooks/useHotkeys';
 import { useUiStore } from '../store/useUiStore';
+import { HelpNav, HelpPage, isHelpId } from './Help';
 import { Modal } from './ui';
 
 /** Single source of truth for the shortcut cheat sheet (Shift+/ or Alt+/). */
@@ -36,6 +37,7 @@ const GROUPS: { title: string; items: [keys: string[], what: string][] }[] = [
       [['ArrowRight', 'ArrowLeft'], 'Unfold / fold (or step in / out)'],
       [['*'], 'Unfold every linked document below'],
       [['='], 'Unfold all documents like the current one'],
+      [['Enter'], 'Unfold / fold the row'],
       [['Space'], 'Select the document for copying'],
     ],
   },
@@ -47,18 +49,34 @@ const GROUPS: { title: string; items: [keys: string[], what: string][] }[] = [
       [['alt+BracketLeft', 'alt+BracketRight'], 'Previous / next tab'],
       [['alt+Digit1'], 'Go to tab 1 (… up to 9)'],
       [['alt+KeyD'], 'Theme: system → light → dark'],
-      [['shift+Slash'], 'This cheat sheet'],
+      [['shift+Slash'], 'Help and this cheat sheet'],
     ],
   },
 ];
 
+/** Help dialog (? / Alt+/): a page per feature with its screenshot, and the keyboard shortcuts. */
 export function ShortcutHelp() {
   const open = useUiStore((s) => s.helpOpen);
+  const topic = useUiStore((s) => s.helpTopic);
   const setOpen = useUiStore((s) => s.setHelpOpen);
   if (!open) return null;
   return (
-    <Modal title="Keyboard shortcuts" onClose={() => setOpen(false)} wide>
-      <div className="grid gap-6 md:grid-cols-3">
+    <Modal title="Help" onClose={() => setOpen(false)} size="screen">
+      <div className="flex h-full min-h-0 gap-6">
+        <HelpNav topic={topic} onTopic={(t) => setOpen(true, t)} />
+        <div key={topic} className="min-w-0 flex-1 overflow-auto pr-2">
+          {isHelpId(topic) ? <HelpPage id={topic} onTopic={(t) => setOpen(true, t)} /> : <Shortcuts />}
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function Shortcuts() {
+  return (
+    <>
+      <h3 className="mb-3 text-base font-semibold text-zinc-100">Keyboard shortcuts</h3>
+      <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
         {GROUPS.map((group) => (
           <section key={group.title}>
             <h3 className="mb-2 text-xs font-semibold tracking-wide text-zinc-500 uppercase">{group.title}</h3>
@@ -82,6 +100,6 @@ export function ShortcutHelp() {
       <p className="mt-5 text-xs text-zinc-500">
         The browser keeps Ctrl/Cmd+T, +W and +1…9 for its own tabs, so LiteMongo uses Alt for those.
       </p>
-    </Modal>
+    </>
   );
 }

@@ -10,6 +10,7 @@ import { getClient, redactUri } from '../db/connection.js';
 import { EJSON } from '../lib/bson.js';
 import { parseBlueprint, type RelationBlueprint } from '../lib/config.js';
 import { defaultDbFromUri } from '../lib/mongoContext.js';
+import { findSharedProfile } from '../lib/sharedProfiles.js';
 
 /**
  * Embedded, strictly read-only MCP server mounted on /mcp (Streamable HTTP).
@@ -20,6 +21,8 @@ import { defaultDbFromUri } from '../lib/mongoContext.js';
  * Inputs, per request:
  *  - X-Mongo-URI      connection string (only needed by query_master_detail);
  *                     used, never stored or logged — same contract as /api.
+ *  - X-Mongo-Profile  instead of X-Mongo-URI: id of a shared TEST / UAT profile
+ *                     configured on the server (SHARED_PROFILES).
  *  - X-Mongo-DB       optional database (else the URI path, else the tool's `db` arg).
  *  - X-LiteMongo-Config  optional workspace config: JSON, or base64 of the JSON.
  * Fallback config: the file named by LITEMONGO_CONFIG (a mounted, credential-free
@@ -33,6 +36,8 @@ const MAX_OUTPUT_CHARS = 400_000;
 interface McpConfig {
   workspaceName?: string;
   schemas: Record<string, unknown>;
+  /** Own schemas of single connections: id -> { name, schemas } (replace the global entry per collection). */
+  connectionSchemas: Record<string, { name: string; schemas: Record<string, unknown> }>;
   relationBlueprints: unknown[];
 }
 
@@ -54,6 +59,13 @@ function normaliseConfig(raw: unknown, source: string): McpConfig {
   return {
     ...(typeof raw.workspaceName === 'string' ? { workspaceName: raw.workspaceName } : {}),
     schemas: (raw.schemas as Record<string, unknown> | undefined) ?? {},
+    connectionSchemas: isRecord(raw.connectionSchemas)
+      ? Object.fromEntries(
+          Object.entries(raw.connectionSchemas).flatMap(([id, e]) =>
+            isRecord(e) && isRecord(e.schemas) ? [[id, { name: typeof e.name === 'string' ? e.name : id, schemas: e.schemas }]] : [],
+          ),
+        )
+      : {},
     relationBlueprints: (raw.relationBlueprints as unknown[] | undefined) ?? [],
   };
 }
@@ -83,7 +95,7 @@ export function resolveMcpConfig(request: FastifyRequest): McpConfig {
     }
     return normaliseConfig(parsed, 'X-LiteMongo-Config');
   }
-  return fileConfig() ?? { schemas: {}, relationBlueprints: [] };
+  return fileConfig() ?? { schemas: {}, connectionSchemas: {}, relationBlueprints: [] };
 }
 
 function textResult(value: unknown): CallToolResult {
@@ -149,23 +161,36 @@ export function createMcpServer(request: FastifyRequest): McpServer {
       title: 'List documented collection schemas',
       description:
         'Returns the documented collection schemas from litemongo.config.json: core/non-changing fields, ' +
-        'BSON types, enum code dictionaries, id paths, protected code paths and soft foreign keys.',
-      inputSchema: { collection: z.string().optional().describe('Only return this collection') },
+        'BSON types, enum codes with their meanings (codes: { CODE: meaning }), id paths, protected code paths and soft foreign keys. ' +
+        'Pass connection (a connection name or id) to get the schemas in effect there: its own schemas replace the global ones.',
+      inputSchema: {
+        collection: z.string().optional().describe('Only return this collection'),
+        connection: z.string().optional().describe('Connection name or id whose own schemas apply; global schemas when omitted'),
+      },
       annotations: readOnly,
     },
-    async ({ collection }) => {
+    async ({ collection, connection }) => {
       try {
         const config = resolveMcpConfig(request);
+        const own = connection
+          ? (config.connectionSchemas[connection] ?? Object.values(config.connectionSchemas).find((c) => c.name === connection))
+          : undefined;
+        const schemas = own ? { ...config.schemas, ...own.schemas } : config.schemas;
         if (collection) {
-          const schema = config.schemas[collection];
+          const schema = schemas[collection];
           if (schema === undefined) {
             return errorResult(
-              `No schema documented for "${collection}". Known: ${Object.keys(config.schemas).join(', ') || '(none)'}`,
+              `No schema documented for "${collection}". Known: ${Object.keys(schemas).join(', ') || '(none)'}`,
             );
           }
           return textResult({ [collection]: schema });
         }
-        return textResult({ workspaceName: config.workspaceName ?? null, schemas: config.schemas });
+        const overrides = Object.fromEntries(Object.values(config.connectionSchemas).map((c) => [c.name, Object.keys(c.schemas)]));
+        return textResult({
+          workspaceName: config.workspaceName ?? null,
+          ...(own ? { connection: own.name } : Object.keys(overrides).length ? { connectionOverrides: overrides } : {}),
+          schemas,
+        });
       } catch (err) {
         return errorResult(err);
       }
@@ -225,8 +250,11 @@ export function createMcpServer(request: FastifyRequest): McpServer {
           return errorResult(`Unknown blueprint "${args.blueprintId}". Known: ${ids.join(', ') || '(none)'}`);
         }
         const blueprint: RelationBlueprint = parseBlueprint(raw);
-        const uri = header(request, 'x-mongo-uri');
-        if (!uri) return errorResult('Missing X-Mongo-URI header on the MCP connection');
+        const profileId = header(request, 'x-mongo-profile');
+        const shared = profileId ? findSharedProfile(profileId) : undefined;
+        if (profileId && !shared) return errorResult(`Unknown shared profile "${profileId}"`);
+        const uri = shared?.uri ?? header(request, 'x-mongo-uri');
+        if (!uri) return errorResult('Missing X-Mongo-URI (or X-Mongo-Profile) header on the MCP connection');
         const dbName = args.db ?? header(request, 'x-mongo-db') ?? defaultDbFromUri(uri);
         if (!dbName) return errorResult('No database: pass "db", send X-Mongo-DB, or put it in the URI path');
 

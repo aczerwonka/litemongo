@@ -7,6 +7,7 @@ import { MongoServerError } from 'mongodb';
 import { closeAllClients, poolStats, redactUri } from './db/connection.js';
 import { HttpError } from './lib/http.js';
 import { mcpRoutes } from './mcp/mcpServer.js';
+import { publicSharedProfiles, setSharedProfiles, type SharedProfile } from './lib/sharedProfiles.js';
 import { isForceReadOnly } from './middleware/readOnly.js';
 import { dockerRoutes } from './routes/docker.js';
 import { documentRoutes } from './routes/document.js';
@@ -21,9 +22,15 @@ const DEFAULT_CLIENT_DIST = path.resolve(here, '../../client/dist');
 export interface AppOptions {
   logger?: FastifyServerOptions['logger'];
   clientDist?: string;
+  /**
+   * Shared (server-side) TEST / UAT profiles — web version only: index.ts passes
+   * loadSharedProfiles(); the desktop app passes nothing.
+   */
+  sharedProfiles?: SharedProfile[];
 }
 
 export async function buildApp(options: AppOptions = {}): Promise<FastifyInstance> {
+  setSharedProfiles(options.sharedProfiles ?? []);
   const app = Fastify({
     logger: options.logger ?? {
       level: process.env.LOG_LEVEL ?? 'info',
@@ -57,6 +64,9 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     forceReadOnly: isForceReadOnly(),
     pool: poolStats(),
   }));
+
+  /** Shared TEST / UAT connections configured by the administrator (no passwords). */
+  app.get('/api/shared-profiles', async () => ({ profiles: publicSharedProfiles() }));
 
   await app.register(queryRoutes);
   await app.register(recipeRoutes);

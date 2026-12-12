@@ -8,6 +8,7 @@ import { useResolvedTheme } from '../store/useThemeStore';
 import { EXAMPLE_CONFIG, useWorkspaceStore } from '../store/useWorkspaceStore';
 import type { WorkspaceConfig } from '../types';
 import { Button, Modal, toast } from './ui';
+import { HelpTip } from './Help';
 
 /**
  * In-app editor for litemongo.config.json: edit, copy / paste, upload /
@@ -123,7 +124,7 @@ export function ConfigEditor({ onClose }: { onClose: () => void }) {
 
   return (
     <Modal
-      title="Workspace config (litemongo.config.json)"
+      title={<span className="inline-flex items-center gap-2">Workspace config (litemongo.config.json) <HelpTip id="config" /></span>}
       onClose={close}
       size="full"
       footer={
@@ -146,7 +147,7 @@ export function ConfigEditor({ onClose }: { onClose: () => void }) {
             {fileAccessSupported
               ? linked
                 ? <>Linked file: <span className="font-mono text-zinc-100">{linked}</span> · every change is saved to it automatically</>
-                : 'No file linked: link one and every change (links, schemas, badges…) is saved to it automatically'
+                : 'No file linked: link one and every change (links, schemas, key fields…) is saved to it automatically'
               : 'This browser cannot write files directly: Save downloads litemongo.config.json'}
           </span>
           <span className="ml-auto flex gap-2">
